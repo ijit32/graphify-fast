@@ -3587,7 +3587,7 @@ def dispatch_command(cmd: str) -> None:
                 if v and v != f"Community {cid}" and v != str(cid)
             })
         stages.mark("label")
-        questions = suggest_questions(G, communities, labels)
+        questions = suggest_questions(G, communities, labels, cohesion_scores=cohesion)
         # cluster-only re-clusters an EXISTING graph: the code content is exactly
         # what extract saw, so keep the extract-time commit stamp instead of
         # re-deriving it from the shell's cwd — running from another repo used to

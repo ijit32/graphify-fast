@@ -8,6 +8,7 @@ from pathlib import Path
 import networkx as nx
 
 from graphify.build import edge_datas
+from graphify.cluster import score_all
 
 # Builtin/mock names that can appear as annotation-derived nodes in pre-existing
 # graphs. Excluded from god-node ranking so they don't displace real abstractions
@@ -717,6 +718,7 @@ def suggest_questions(
     communities: dict[int, list[str]],
     community_labels: dict[int, str],
     top_n: int = 7,
+    cohesion_scores: dict[int, float] | None = None,
 ) -> list[dict]:
     """
     Generate questions the graph is uniquely positioned to answer.
@@ -725,6 +727,9 @@ def suggest_questions(
     Interleave question types before applying top_n so an abundant early type
     cannot crowd out later signals. Preserve the existing order within each type
     and category generation order when the limit is smaller than the type count.
+
+    ``cohesion_scores``, when supplied (e.g. from ``score_all``), avoids
+    recalculating community cohesion metrics internally.
     """
     if community_labels:
         community_labels = {int(k) if isinstance(k, str) else k: v for k, v in community_labels.items()}
@@ -831,10 +836,10 @@ def suggest_questions(
         })
 
     # 5. Low-cohesion communities → structural questions
-    from .cluster import cohesion_score
+    cohesion_scores = cohesion_scores or score_all(G, communities)
     for cid, nodes in communities.items():
-        score = cohesion_score(G, nodes)
-        if score < 0.15 and len(nodes) >= 5:
+        score = cohesion_scores.get(cid)
+        if score is None or score < 0.15:
             label = community_labels.get(cid, f"Community {cid}")
             questions.append({
                 "type": "low_cohesion",

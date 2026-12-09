@@ -23,6 +23,8 @@ from graphify.security import sanitize_metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from functools import lru_cache
+
 if TYPE_CHECKING:
     from tree_sitter import Node
 
@@ -3852,6 +3854,7 @@ def _lexical_call_target(
         cls = method_owner.get(outer, outer) if outer else None
     return label_to_nid.get(callee)
 
+@lru_cache(maxsize=None)
 def _python_local_bound_names(
     func_def_node, source: bytes, *, comprehension_targets: bool = True
 ) -> set[str]:
