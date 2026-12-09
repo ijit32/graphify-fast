@@ -46,6 +46,16 @@ on that corpus. Candidate outside the original list.
 (1 run). Faster than the serial profile because the CLI extraction default uses
 `cpu_count` workers. Startup + full pipeline included.
 
+## OSS corpora (workers=0, 1 run each)
+
+| corpus | files | nodes | extract | total |
+|---|---:|---:|---:|---:|
+| pallets/flask (shallow) | 104 | 2336 | 1.876 | 2.407 |
+| pallets/jinja (shallow) | 73 | 2624 | 2.302 | 2.926 |
+
+Monorepo >5k files: deferred (needs a dedicated corpus checkout and ~10 min
+serial runtime on this host).
+
 ## Semantic path, fake provider
 
 `tools/bench_semantic.py`, valid empty extraction, `--concurrency 4`.
