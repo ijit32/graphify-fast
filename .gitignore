@@ -45,6 +45,9 @@ paper/
 # macOS Finder metadata
 .DS_Store
 
+# fast-anything per-project state (ports, recordings, logs)
+.fast/
+
 # MSBuild restore/build output: editors with C# tooling restore the fixture
 # .csproj files on open
 tests/fixtures/**/obj/
