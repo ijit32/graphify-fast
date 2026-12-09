@@ -54,9 +54,22 @@ Its helpers (`_apply_symbol_resolution_facts`, `_collect_js_reexport_context`,
 - Tree-sitter parse is C; only Python node-walking can move to Rust. Per-file
   extractor port stays a later, higher-risk option.
 
-## Semantic scan (fake provider, 80 docs, 1.5 s)
+## Docs corpus scan (34 files, 2.2 s)
 
 | # | function | total | self | calls | verdict |
+|---|---|---:|---:|---:|---|
+| 1 | **`analyze._accumulate_by_level`** | **27.6%** | **12.6%** | 1 | ✓ port it, already uses numpy |
+| 2 | `cache._save_cached_on_disk` | 4.8% | 0.0% | 34 | I/O |
+| 3 | `analyze._is_file_node` | 1.5% | 0.7% | 3,821 | too small |
+| 4 | `paths.is_absolute_any_platform` | 1.4% | 0.1% | 1,923 | too small |
+| 5 | `analyze._is_contains_only_ast_node` | 1.2% | 0.3% | 1,724 | too small |
+
+Confirms the `suggest_questions` outlier: its centrality helper
+`_accumulate_by_level` is 27.6% of a doc-graph run. Marked ✓, but it already
+uses numpy and is called once, so a Rust port needs to beat numpy to be worth
+the boundary; treat as secondary.
+
+## Semantic scan (fake provider, 80 docs, 1.5 s)| # | function | total | self | calls | verdict |
 |---|---|---:|---:|---:|---|
 | 1 | `llm._pack_chunks_by_tokens` | 38.3% | 0.1% | 3 | time in callees |
 | 2 | `llm._get_tokenizer` | 18.2% | 0.0% | 1 | time in callees |
