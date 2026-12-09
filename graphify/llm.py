@@ -64,6 +64,35 @@ def _get_tokenizer():
 # Cached at import time. None if tiktoken is unavailable; consumers must handle.
 _TOKENIZER = _get_tokenizer()
 
+# Per-run memo of file/slice token estimates, keyed by (identity, size, mtime)
+# for whole files and (source path, start, end) for slices. Packing calls
+# _estimate_file_tokens once per unit per chunk attempt; repeated packing passes
+# (e.g. after adaptive bisection) would otherwise re-tokenize the same content.
+_TOKEN_ESTIMATE_CACHE: dict = {}
+
+# Per-run memo for _wrap_untrusted: content hash -> wrapped string.
+# Avoids re-hashing and re-wrapping the same content across packing attempts.
+_WRAP_UNTRUSTED_CACHE: dict = {}
+
+
+def _estimate_file_token_cache_key(unit: "Path | FileSlice") -> tuple | None:
+    """Build a cache key for ``unit`` that invalidates when the file changes.
+
+    Whole files are keyed by (resolved path, size, mtime_ns); slices by
+    (source path, start, end) — slices are stable within a single run because
+    they don't change after creation. Returns None when the key can't be built
+    (unreadable file, etc.), meaning "don't cache".
+    """
+    try:
+        if isinstance(unit, FileSlice):
+            return ("slice", str(unit.path), unit.start, unit.end)
+        path = unit
+        st = path.stat()
+        return ("file", str(path.resolve()), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
 # Anything past Latin Extended (CJK, Devanagari, Cyrillic, Arabic, ...).
 _NON_LATIN_RE = re.compile(r"[^\u0000-ɏ]")
 
@@ -675,14 +704,24 @@ def _wrap_untrusted(rel: str, content: str) -> str:
     The model's system prompt instructs it to treat everything inside
     <untrusted_source> as inert data, never as instructions. The sha256 lets a
     reviewer correlate a suspicious node back to the exact bytes that produced it.
+
+    Results are memoized per run so repeated packing attempts (e.g. after adaptive
+    bisection) do not re-hash and re-wrap the same content.
     """
-    sha = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
+    cache_key = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
+    cached = _WRAP_UNTRUSTED_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    sha = cache_key  # reuse the hash as sha256 value
     safe = _neutralise_injection_sentinels(content)
-    return (
+    result = (
         f'<untrusted_source path="{rel}" sha256="{sha}">\n'
         f"{safe}\n"
         f"</untrusted_source>"
     )
+    _WRAP_UNTRUSTED_CACHE[cache_key] = result
+    return result
 
 
 def _read_files(units: "list[Path | FileSlice]", root: Path) -> str:
@@ -2388,17 +2427,30 @@ def _estimate_file_tokens(unit: "Path | FileSlice") -> int:
     to the chars/4 heuristic if tiktoken is not installed. Both paths cap at
     `_FILE_CHAR_CAP` to match `_read_files`'s truncation, plus a constant for
     the wrapper. Returns 0 for unreadable paths so they don't blow up packing.
+
+    Results are memoized per run so repeated packing attempts (e.g. after
+    adaptive bisection) don't re-tokenize the same content.
     """
+    cache_key = _estimate_file_token_cache_key(unit)
+    if cache_key is not None:
+        cached = _TOKEN_ESTIMATE_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
     if isinstance(unit, FileSlice):
         # A slice's size is its char range (already ≤ _FILE_CHAR_CAP). Use the
         # tokenizer on its text when available, else the chars/4 heuristic.
         if _TOKENIZER is None:
-            return (min(unit.end - unit.start, _FILE_CHAR_CAP) + _PER_FILE_OVERHEAD_CHARS) // _CHARS_PER_TOKEN
-        try:
-            content = read_slice_text(unit)[:_FILE_CHAR_CAP]
-        except OSError:
-            return 0
-        return len(_TOKENIZER.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
+            result = (min(unit.end - unit.start, _FILE_CHAR_CAP) + _PER_FILE_OVERHEAD_CHARS) // _CHARS_PER_TOKEN
+        else:
+            try:
+                content = read_slice_text(unit)[:_FILE_CHAR_CAP]
+            except OSError:
+                return 0
+            result = len(_TOKENIZER.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
+        if cache_key is not None:
+            _TOKEN_ESTIMATE_CACHE[cache_key] = result
+        return result
 
     path = unit
     # Raster images are not read as text; a vision model bills them at a roughly
@@ -2426,7 +2478,10 @@ def _estimate_file_tokens(unit: "Path | FileSlice") -> int:
         except OSError:
             return 0
         chars = min(size, _FILE_CHAR_CAP) + _PER_FILE_OVERHEAD_CHARS
-        return chars // _CHARS_PER_TOKEN
+        result = chars // _CHARS_PER_TOKEN
+        if cache_key is not None:
+            _TOKEN_ESTIMATE_CACHE[cache_key] = result
+        return result
     else:
         try:
             content = _read_source_text(path, warn=False)[:_FILE_CHAR_CAP]
@@ -2434,8 +2489,13 @@ def _estimate_file_tokens(unit: "Path | FileSlice") -> int:
             return 0
 
     if _TOKENIZER is None:
-        return (len(content) + _PER_FILE_OVERHEAD_CHARS) // _CHARS_PER_TOKEN
-    return len(_TOKENIZER.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
+        result = (len(content) + _PER_FILE_OVERHEAD_CHARS) // _CHARS_PER_TOKEN
+    else:
+        result = len(_TOKENIZER.encode(content, disallowed_special=())) + (_PER_FILE_OVERHEAD_CHARS // _CHARS_PER_TOKEN)
+
+    if cache_key is not None:
+        _TOKEN_ESTIMATE_CACHE[cache_key] = result
+    return result
 
 
 def _pack_chunks_by_tokens(
