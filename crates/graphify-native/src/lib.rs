@@ -437,8 +437,180 @@ fn collect_python_facts_raw(py: Python<'_>, source_text: &str) -> PyResult<Py<Py
     Ok(out.into_any().unbind())
 }
 
+/// Rust port of ``graphify.extractors.engine._python_local_bound_names``.
+///
+/// Parses Python source once and, for EVERY ``function_definition`` node at any
+/// nesting depth, precomputes the set of names it binds locally (parameters plus
+/// assignment / for / walrus / ``with`` targets, skipping inner scopes) for both
+/// ``comprehension_targets`` variants in a single tree walk.
+///
+/// Returned as ``{(start_byte, end_byte): {"t": [...], "f": [...]}}`` so the
+/// Python caller can look a function up by the byte range of its own
+/// ``function_definition`` node (unique within a file) and read the variant it
+/// needs. Byte ranges match the Python-parsed tree because both use the same
+/// tree-sitter-python grammar (0.25) over identical source bytes.
+
+fn collect_assignment_targets(
+    node: Option<Node>,
+    src: &[u8],
+    out: &mut HashSet<String>,
+) {
+    let Some(node) = node else {
+        return;
+    };
+    match node.kind() {
+        "identifier" => {
+            out.insert(node_text(&node, src));
+        }
+        "pattern_list" | "tuple_pattern" | "list_pattern" => {
+            let mut cursor = node.walk();
+            let children: Vec<Node> = node.children(&mut cursor).collect();
+            for c in children {
+                collect_assignment_targets(Some(c), src, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Both ``comprehension_targets`` variants of the local-bound set for one
+/// function, computed in a single DFS. Mirrors the Python walk exactly: skip
+/// ``function_definition`` / ``class_definition`` / ``lambda`` (inner scope),
+/// collect ``assignment`` / ``for_statement`` / ``for_in_clause`` (true only) /
+/// ``with`` / walrus targets, and descend every non-skipped child.
+fn local_bound_names_both(node: Node, src: &[u8]) -> (HashSet<String>, HashSet<String>) {
+    let mut with_comp: HashSet<String> = HashSet::new();
+    let mut without_comp: HashSet<String> = HashSet::new();
+
+    let params = node.child_by_field_name("parameters");
+    let param_set = param_names(params, src);
+    with_comp.extend(param_set.iter().cloned());
+    without_comp.extend(param_set);
+
+    let mut stack: Vec<Node> = Vec::new();
+    if let Some(body) = node.child_by_field_name("body") {
+        stack.push(body);
+    }
+    while let Some(n) = stack.pop() {
+        let mut cursor = n.walk();
+        let children: Vec<Node> = n.children(&mut cursor).collect();
+        for child in children {
+            let kind = child.kind();
+            if kind == "function_definition"
+                || kind == "class_definition"
+                || kind == "lambda"
+            {
+                continue; // inner scope — its bindings are not this function's locals
+            }
+            match kind {
+                "assignment" => {
+                    let left = child.child_by_field_name("left");
+                    collect_assignment_targets(left, src, &mut with_comp);
+                    collect_assignment_targets(left, src, &mut without_comp);
+                }
+                "for_statement" => {
+                    let left = child.child_by_field_name("left");
+                    collect_assignment_targets(left, src, &mut with_comp);
+                    collect_assignment_targets(left, src, &mut without_comp);
+                }
+                // Comprehension ``for`` targets bind in the comprehension's own
+                // scope, so only the comprehension_targets=True variant records
+                // them (a function nested inside does not see them, #5658).
+                "for_in_clause" => {
+                    collect_assignment_targets(
+                        child.child_by_field_name("left"),
+                        src,
+                        &mut with_comp,
+                    );
+                }
+                "with_statement" => {
+                    let mut wc = child.walk();
+                    let clauses: Vec<Node> = child.children(&mut wc).collect();
+                    for clause in clauses {
+                        if clause.kind() != "with_clause" {
+                            continue;
+                        }
+                        let mut ic = clause.walk();
+                        let items: Vec<Node> = clause.children(&mut ic).collect();
+                        for item in items {
+                            if item.kind() != "with_item" {
+                                continue;
+                            }
+                            let alias = item.child_by_field_name("alias");
+                            collect_assignment_targets(alias, src, &mut with_comp);
+                            collect_assignment_targets(alias, src, &mut without_comp);
+                        }
+                    }
+                }
+                "named_expression" => {
+                    let name = child.child_by_field_name("name");
+                    collect_assignment_targets(name, src, &mut with_comp);
+                    collect_assignment_targets(name, src, &mut without_comp);
+                }
+                _ => {}
+            }
+            stack.push(child);
+        }
+    }
+
+    (with_comp, without_comp)
+}
+
+fn collect_all_function_defs<'a>(root: Node<'a>, out: &mut Vec<Node<'a>>) {
+    let mut stack: Vec<Node> = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "function_definition" {
+            out.push(n);
+        }
+        let mut cursor = n.walk();
+        let children: Vec<Node> = n.children(&mut cursor).collect();
+        for c in children.into_iter().rev() {
+            stack.push(c);
+        }
+    }
+}
+
+#[pyfunction]
+fn python_local_bound_names_raw(py: Python<'_>, source_text: &str) -> PyResult<Py<PyAny>> {
+    let src = source_text.as_bytes();
+
+    let mut parser = Parser::new();
+    let language: tree_sitter::Language = tree_sitter_python::LANGUAGE.into();
+    if parser.set_language(&language).is_err() {
+        return Ok(py.None());
+    }
+    let tree = match parser.parse(src, None) {
+        Some(tree) => tree,
+        None => return Ok(py.None()),
+    };
+    let root = tree.root_node();
+
+    let mut funcs: Vec<Node> = Vec::new();
+    collect_all_function_defs(root, &mut funcs);
+
+    let out = PyDict::new(py);
+    for func in funcs {
+        let (with_comp, without_comp) = local_bound_names_both(func, src);
+        let entry = PyDict::new(py);
+        let t_list = PyList::empty(py);
+        for name in &with_comp {
+            t_list.append(name.as_str())?;
+        }
+        let f_list = PyList::empty(py);
+        for name in &without_comp {
+            f_list.append(name.as_str())?;
+        }
+        entry.set_item("t", t_list)?;
+        entry.set_item("f", f_list)?;
+        let key = (func.start_byte(), func.end_byte());
+        out.set_item(key, entry)?;
+    }
+    Ok(out.into_any().unbind())
+}
+
 #[pymodule]
 fn graphify_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(collect_python_facts_raw, m)?)?;
+    m.add_function(wrap_pyfunction!(python_local_bound_names_raw, m)?)?;
     Ok(())
 }

@@ -3907,6 +3907,78 @@ def _python_local_bound_names(
     return bound
 
 
+# >>> fast-anything: graphify.extractors.engine._python_local_bound_names >>>
+# Rust-backed fast path for the local-bound-names walk above. The per-file
+# precompute (crates/graphify-native, graphify_native.python_local_bound_names_raw)
+# parses the file once and precomputes the bound set for every
+# function_definition at both `comprehension_targets` variants, keyed by the
+# node's byte range. Within one extraction the caller looks a function up by
+# its own byte range — an O(1) dict hit instead of a Python tree walk.
+#
+# Correctness: a lookup miss (non-`function_definition` node, or a node the
+# precompute didn't cover) falls back to the exact pure-Python walk above, so
+# the native path can only make things faster, never change the result.
+#
+# FAST_ANYTHING_DISABLE=1 or GRAPHIFY_NATIVE=0 disables the native path (the
+# getter in graphify/_native.py returns None, so the global below stays None
+# and every call falls back to Python). Rebuild the tracked port with
+# tools/build_native.sh.
+_PY_LOCAL_BOUND_RUST: dict | None = None
+
+
+def _set_py_local_bound_rust_facts(facts: dict | None) -> None:
+    global _PY_LOCAL_BOUND_RUST
+    _PY_LOCAL_BOUND_RUST = facts
+
+
+def _python_local_bound_rust_facts(source_text: str) -> dict | None:
+    """Per-file Rust precompute, or None when the native port is unavailable."""
+    try:
+        from graphify._native import get_python_local_bound_names_raw
+    except Exception:
+        return None
+    fn = get_python_local_bound_names_raw()
+    if fn is None:
+        return None
+    try:
+        return fn(source_text)
+    except Exception:
+        return None
+
+
+def _python_local_bound_names_rust(
+    node, comprehension_targets: bool
+) -> set[str] | None:
+    """Rust-lookup of the bound set for `node` (a function_definition), or None."""
+    facts = _PY_LOCAL_BOUND_RUST
+    if facts is None:
+        return None
+    if node is None or node.type != "function_definition":
+        return None
+    entry = facts.get((node.start_byte, node.end_byte))
+    if entry is None:
+        return None
+    names = entry.get("t" if comprehension_targets else "f")
+    if names is None:
+        return None
+    return set(names)
+
+
+def _python_local_bound_names_dispatch(
+    node, source: bytes, *, comprehension_targets: bool = True
+) -> set[str]:
+    """`_python_local_bound_names` with the Rust fast path consulted first."""
+    rust = _python_local_bound_names_rust(node, comprehension_targets)
+    if rust is not None:
+        return rust
+    return _python_local_bound_names(
+        node, source, comprehension_targets=comprehension_targets
+    )
+
+
+# <<< fast-anything: graphify.extractors.engine._python_local_bound_names <<<
+
+
 def _python_global_names(func_def_node, source: bytes) -> set[str]:
     """Names a Python function declares `global` (not in nested scopes)."""
     names: set[str] = set()
@@ -7451,7 +7523,9 @@ def _scan_python_nested_function_declarations(
                 if callable_def_nids is not None:
                     callable_def_nids.add(nested_nid)
                 if local_bound_names is not None:
-                    local_bound_names[nested_nid] = _python_local_bound_names(target, source)
+                    local_bound_names[nested_nid] = _python_local_bound_names_dispatch(
+                        target, source
+                    )
                 if scope_parents is not None:
                     scope_parents[nested_nid] = parent_nid
                 if lexical_nids_by_scope is not None:
@@ -9795,6 +9869,16 @@ def _extract_generic(
     python_module_instances = (
         _python_module_instance_types(root, source)
         if config.ts_module == "tree_sitter_python" else {}
+    )
+    # Precompute the Rust-backed local-bound-names map for this file.
+    # It is keyed by (start_byte, end_byte) of each function_definition node;
+    # the lookup falls back to the pure-Python walk on miss.
+    _set_py_local_bound_rust_facts(
+        _python_local_bound_rust_facts(
+            source.decode("utf-8", errors="replace")
+        )
+        if config.ts_module == "tree_sitter_python"
+        else None
     )
     nodes: list[dict] = []
     edges: list[dict] = []
@@ -12330,7 +12414,9 @@ def _extract_generic(
                 member_node.setdefault("_cpp_member_records", []).append(
                     _cpp_member_record(node, declarator, func_name, source))
             if config.ts_module == "tree_sitter_python":
-                local_bound_names[func_nid] = _python_local_bound_names(node, source)
+                local_bound_names[func_nid] = _python_local_bound_names_dispatch(
+                    node, source
+                )
             elif config.ts_module in ("tree_sitter_javascript", "tree_sitter_typescript"):
                 local_bound_names[func_nid] = _js_local_bound_names(node, source)
 
