@@ -1,0 +1,93 @@
+name: Weekly upstream/v8 merge
+
+# Merge upstream/v8 into perf/fast and run the full test + bench suite.
+# Runs once per week; on failure the branch stays as-is (no auto-push) so a human
+# can investigate. On success the merge + test results are pushed back to
+# origin perf/fast.
+
+on:
+  schedule:
+    # Every Monday at 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    # Allows manual triggering (e.g. "run the weekly merge now")
+    inputs:
+      reason:
+        description: "Why are you running this manually?"
+        required: true
+        default: "manual trigger"
+
+jobs:
+  merge-and-test:
+    name: Merge upstream/v8 + test suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout perf/fast
+        uses: actions/checkout@v4
+        with:
+          ref: perf/fast
+          fetch-depth: 1
+
+      - name: Checkout upstream/v8
+        uses: actions/checkout@v4
+        with:
+          ref: v8
+          fetch-depth: 0
+
+      - name: Attempt merge upstream/v8 into perf/fast
+        run: |
+          set -euo pipefail
+          # If already up-to-date, exit 0 cleanly
+          if git merge-base --is-ancestor upstream/v8 HEAD; then
+            echo "::notice::upstream/v8 already ancestor of perf/fast; nothing to do."
+            exit 0
+          fi
+          git merge upstream/v8 --no-ff -m "merge upstream/v8 (weekly); see GH#xxxx"
+          if [ $? -ne 0 ]; then
+            echo "::error::Merge conflict; resolve manually."
+            exit 1
+          fi
+
+      - name: Restore/checkout after merge
+        run: git checkout perf/fast
+
+      - name: Install uv + dependencies
+        run: |
+          python -m pip install --upgrade uv
+          uv sync --all-extras --frozen
+
+      - name: Run full test suite
+        run: .venv/bin/python -m pytest tests/ -q -n auto -m "not serial"
+        timeout-minutes: 240
+
+      - name: Run serial tests
+        run: .venv/bin/python -m pytest tests/ -q -m serial
+        timeout-minutes: 120
+
+      - name: Build native extension (verify Rust port still loads)
+        run: tools/build_native.sh
+
+      - name: Native vs Python golden graph diff
+        run: .venv/bin/python tools/ci_golden_diff.py --corpus graphify --generate
+
+      - name: Semantic cache payoff gate
+        run: .venv/bin/python tools/bench_semantic_cache.py --corpus graphify --runs 3 --min-speedup 5 --json
+
+      - name: Publish merge result
+        if: success()
+        run: |
+          git push origin perf/fast
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Report failure (no push)
+        if: failure()
+        run: |
+          echo "Weekly merge failed — perf/fast unchanged. Check logs for merge conflict or test failure."
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
