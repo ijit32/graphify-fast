@@ -3963,38 +3963,79 @@ def _extend_symbol_resolution_facts(
     facts.js_module_function_lines.update(per_file.js_module_function_lines)
 
 
-def _collect_python_facts_for_path(
-    path: Path,
-    root: Path,
-    ambiguous_python_modules: set[str] | frozenset[str],
-) -> tuple[_SymbolResolutionFacts, dict[str, _PythonImportBinding], _PythonImportScopes]:
-    facts = _SymbolResolutionFacts()
-    parsed = _parse_python_tree(path)
-    if parsed is None:
-        return facts, {}, {}
-    source, root_node = parsed
-    imported_names: dict[str, _PythonImportBinding] = {}
-    local_import_scopes: dict[str, list[tuple[int, int]]] = {}
-    top_level_bodies = _python_top_level_function_bodies(path, root_node, source)
+def _collect_python_facts_raw(source_text: str) -> dict | None:
+    """Parse Python source into path-free symbol-resolution records.
 
-    # A function-local import binds its name only inside that function's own
-    # body, not the whole file: tag every import_from_statement found while
-    # walking each top-level def/method body with that body's own (plain,
-    # unsalted) id, the same id a bare call inside it gets as its
-    # facts.uses source_id below. _apply_symbol_resolution_facts then binds
-    # the alias only for a use whose source_id matches, so it cannot leak
-    # into an unrelated sibling function's own same-named call (#5421's
-    # second, deferred scenario -- distinct from local_import_scopes above,
-    # which guards the separate raw_calls direct-call fallback for #5229).
-    import_scope_by_node_id: dict[int, str] = {}
-    for scope_source_id, body in top_level_bodies:
-        for node in _walk_python_tree(body):
-            if node.type == "import_from_statement":
-                import_scope_by_node_id[node.id] = scope_source_id
+    Pure over the AST and JSON-shaped: no filesystem access and no ``Path``
+    values, so this is the unit ported to Rust. The records are deliberately
+    "raw": imports carry their module name/level and the source body that
+    contains them, while ``_collect_python_facts_for_path`` does the on-disk
+    module resolution. Returns ``None`` when the source cannot be parsed.
+    """
+    try:
+        import tree_sitter_python as tspython
+        from tree_sitter import Language, Parser
 
-    for node in _walk_python_tree(root_node):
-        imported_pairs: list[tuple[str, str]] = []
-        if node.type in ("import_statement", "import_from_statement"):
+        source = source_text.encode("utf-8", errors="replace")
+        root_node = Parser(Language(tspython.language())).parse(source).root_node
+    except Exception:
+        return None
+
+    def definition(node):
+        if node.type == "decorated_definition":
+            return node.child_by_field_name("definition")
+        return node
+
+    bodies: list[dict] = []
+    body_starts: list[int] = []
+    for top in root_node.children:
+        node = definition(top)
+        if node is None:
+            continue
+        name_node = node.child_by_field_name("name")
+        body = node.child_by_field_name("body")
+        if name_node is None or body is None:
+            continue
+        name = _read_text(name_node, source)
+        if node.type == "function_definition":
+            bodies.append({"name": name, "class": None,
+                           "start": body.start_byte, "end": body.end_byte})
+            body_starts.append(body.start_byte)
+        elif node.type == "class_definition":
+            for member in body.children:
+                method = definition(member)
+                if method is None or method.type != "function_definition":
+                    continue
+                method_name = method.child_by_field_name("name")
+                method_body = method.child_by_field_name("body")
+                if method_name is not None and method_body is not None:
+                    bodies.append({
+                        "name": _read_text(method_name, source),
+                        "class": name,
+                        "start": method_body.start_byte,
+                        "end": method_body.end_byte,
+                    })
+                    body_starts.append(method_body.start_byte)
+
+    import bisect
+
+    def body_index(start: int, end: int) -> int | None:
+        i = bisect.bisect_right(body_starts, start) - 1
+        if i >= 0:
+            body = bodies[i]
+            if start >= body["start"] and end <= body["end"]:
+                return i
+        return None
+
+    imports: list[dict] = []
+    local_scopes: list[list] = []
+    uses: list[list] = []
+    param_shadowed = _python_param_shadow_checker(source)
+    stack = [root_node]
+    while stack:
+        node = stack.pop()
+        node_type = node.type
+        if node_type in ("import_statement", "import_from_statement"):
             imported_pairs = _python_imported_names(node, source)
             scope = node.parent
             while scope is not None and scope.type not in (
@@ -4003,20 +4044,68 @@ def _collect_python_facts_for_path(
                 scope = scope.parent
             if scope is not None and scope.type == "function_definition":
                 for _, local in imported_pairs:
-                    local_import_scopes.setdefault(local, []).append(
-                        (scope.start_byte, scope.end_byte)
-                    )
-        if node.type != "import_from_statement":
-            continue
-        module = _python_import_from_module(node, source)
-        if module is None:
-            continue
-        level, module_name = module
+                    local_scopes.append([local, scope.start_byte, scope.end_byte])
+            if node_type == "import_from_statement":
+                module = _python_import_from_module(node, source)
+                if module is not None:
+                    level, module_name = module
+                    imports.append({
+                        "level": level,
+                        "module": module_name,
+                        "line": node.start_point[0] + 1,
+                        "body_index": body_index(node.start_byte, node.end_byte),
+                        "top_level": node.parent is not None and node.parent.type == "module",
+                        "in_function": _python_import_in_function(node),
+                        "pairs": [[imported, local] for imported, local in imported_pairs],
+                    })
+        elif node_type == "call":
+            imported_name = _python_call_identifier(node, source)
+            if imported_name is not None:
+                index = body_index(node.start_byte, node.end_byte)
+                # A parameter named like an import hides it (#5418).
+                if index is not None and not param_shadowed(node, imported_name):
+                    uses.append([index, imported_name, node.start_point[0] + 1])
+        stack.extend(reversed(node.children))
+
+    return {
+        "bodies": bodies,
+        "imports": imports,
+        "local_scopes": local_scopes,
+        "uses": uses,
+    }
+
+
+def _collect_python_facts_for_path(
+    path: Path,
+    root: Path,
+    ambiguous_python_modules: set[str] | frozenset[str],
+) -> tuple[_SymbolResolutionFacts, dict[str, _PythonImportBinding], _PythonImportScopes]:
+    facts = _SymbolResolutionFacts()
+    try:
+        source = _read_source_bytes(path, warn=False)
+    except OSError:
+        return facts, {}, {}
+    raw = _collect_python_facts_raw(source.decode("utf-8", errors="replace"))
+    if raw is None:
+        return facts, {}, {}
+
+    stem = _file_stem(path)
+    body_ids: list[str] = []
+    for body in raw["bodies"]:
+        if body["class"] is None:
+            body_ids.append(_make_id(stem, body["name"]))
+        else:
+            body_ids.append(_make_id(stem, body["class"], body["name"]))
+
+    imported_names: dict[str, _PythonImportBinding] = {}
+    for imp in raw["imports"]:
+        level = imp["level"]
+        module_name = imp["module"]
         if level == 0 and _make_id(module_name) in ambiguous_python_modules:
             continue
         target_path = _resolve_python_module_path(module_name, path, root, level)
-        if node.parent is not None and node.parent.type == "module":
-            for imported, local in imported_pairs:
+        if imp["top_level"]:
+            for imported, local in imp["pairs"]:
                 imported_names[local] = (
                     imported,
                     module_name if level == 0 else "",
@@ -4041,8 +4130,10 @@ def _collect_python_facts_for_path(
             pkg_dir = _resolve_python_namespace_dir(module_name, path, root, level)
             if pkg_dir is None:
                 continue
-        for imported_name, local_name in imported_pairs:
-            line = node.start_point[0] + 1
+        body_index = imp["body_index"]
+        scope_id = body_ids[body_index] if body_index is not None else None
+        for imported_name, local_name in imp["pairs"]:
+            line = imp["line"]
             if pkg_dir is not None:
                 sub_py = pkg_dir / f"{imported_name}.py"
                 sub_pkg = pkg_dir / imported_name / "__init__.py"
@@ -4066,10 +4157,10 @@ def _collect_python_facts_for_path(
             facts.imports.append(
                 _SymbolImportFact(
                     path, local_name, target_path, imported_name, line,
-                    import_scope_by_node_id.get(node.id),
+                    scope_id,
                 )
             )
-            if path.stem == "__init__" and not _python_import_in_function(node):
+            if path.stem == "__init__" and not imp["in_function"]:
                 # A function-local import in a package __init__ binds only inside that
                 # function; it is not a package re-export (review of #5428).
                 facts.exports.append(
@@ -4082,25 +4173,21 @@ def _collect_python_facts_for_path(
                     )
                 )
 
-    param_shadowed = _python_param_shadow_checker(source)
-    for source_id, body in top_level_bodies:
-        for node in _walk_python_tree(body):
-            imported_name = _python_call_identifier(node, source)
-            if imported_name is None:
-                continue
-            # A parameter named like an import hides it (#5418).
-            if param_shadowed(node, imported_name):
-                continue
-            facts.uses.append(
-                _SymbolUseFact(
-                    path,
-                    source_id,
-                    imported_name,
-                    "calls",
-                    "call",
-                    node.start_point[0] + 1,
-                )
+    local_import_scopes: dict[str, list[tuple[int, int]]] = {}
+    for local, start_byte, end_byte in raw["local_scopes"]:
+        local_import_scopes.setdefault(local, []).append((start_byte, end_byte))
+
+    for body_index, imported_name, line in raw["uses"]:
+        facts.uses.append(
+            _SymbolUseFact(
+                path,
+                body_ids[body_index],
+                imported_name,
+                "calls",
+                "call",
+                line,
             )
+        )
     frozen_scopes: _PythonImportScopes = {
         local: tuple(ranges) for local, ranges in local_import_scopes.items()
     }
