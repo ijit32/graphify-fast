@@ -54,3 +54,9 @@ jobs:
 
       - name: Benchmark (median of 3 cold runs per path)
         run: .venv/bin/python tools/ci_bench.py --corpus graphify --runs 3 --min-speedup 1.03
+
+      - name: Semantic cache payoff (warm run makes 0 LLM calls, >=5x over cold)
+        # The M2b cache goal: a fully-cached corpus run must skip extraction
+        # entirely. --min-speedup 5 gates the payoff ratio; a broken cache makes
+        # the warm run dispatch and the check fail closed. JSON keeps the log tidy.
+        run: .venv/bin/python tools/bench_semantic_cache.py --corpus graphify --runs 3 --min-speedup 5 --json

@@ -66,7 +66,20 @@ serial runtime on this host).
 | `docs/` | 30 | 7 | 0.3 s | 0.855 s | 0.525 s | **0.330 s** |
 | repo docs | 60 | 13 | 0.0 s | 0.637 s | 0.000 s | **0.637 s** |
 
-Warm-cache path not yet measured (Phase 3 work item).
+### Warm semantic-cache payoff
+
+A fully-cached corpus makes **0 LLM calls** (M2b's "cache-hit >=5x" goal).
+`tools/bench_semantic_cache.py` runs a corpus cold (empty cache, fake provider
+paying `--sleep`/call) and warm (`check_semantic_cache` first, dispatching only
+the uncached remainder):
+
+| corpus | files | cold calls | warm calls | warm served | cold wall | warm wall | payoff |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `graphify/` | 40 | 60 | 0 | 40/40 | ~9.1 s | ~0.05 s | ~170-400x |
+
+The ~hundreds-of-x payoff at a simulated 0.3 s/call is the network the cache
+removes; the durable invariant is `warm_calls == 0` (gated in
+`nightly-bench.yml` and pinned by `tests/test_semantic_cache_warm_skips_calls.py`).
 
 ## Conclusions
 
@@ -88,4 +101,5 @@ Warm-cache path not yet measured (Phase 3 work item).
 .venv/bin/python tools/bench_pipeline.py graphify --runs 1 --workers 1 --cli
 .venv/bin/python tools/bench_semantic.py docs --sleep 0 --concurrency 4 --runs 2
 .venv/bin/python tools/bench_semantic.py . --sleep 0 --concurrency 4 --max-files 60 --runs 2
+.venv/bin/python tools/bench_semantic_cache.py --corpus graphify --runs 3 --min-speedup 5 --json
 ```

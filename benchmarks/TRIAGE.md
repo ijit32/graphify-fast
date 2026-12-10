@@ -163,3 +163,27 @@ tools/build_native.sh        # cargo build --release + copy the abi3 .so to nati
 
 `graphify/_native.py` looks in `native/lib` (the built crate) and `.fast/lib`
 (legacy fast-anything layout), and falls back to Python if neither imports.
+
+---
+
+# M2b — Semantic cache payoff (2026-12-10)
+
+The semantic cache is keyed on the whole parent-file content hash + resolved
+(model, backend) identity + prompt fingerprint + mode namespace. A sliced
+document's results are merged back and cached under the parent key, so no
+separate slice-bound hash is needed.
+
+The "cache-hit path >=5x" goal is measured, not assumed, by
+`tools/bench_semantic_cache.py`: a fully-cached corpus makes **0 LLM calls**
+and runs ~hundreds of times faster than the equivalent cold run at a simulated
+provider latency. Gated in `nightly-bench.yml` (`--min-speedup 5`).
+
+| corpus | files | cold calls | warm calls | cold wall | warm wall | payoff |
+|---|---:|---:|---:|---:|---:|---:|
+| graphify/ | 40 | 60 | 0 | ~9.1 s | ~0.03 s | ~200-400x |
+
+- Durable invariant: `tests/test_semantic_cache_warm_skips_calls.py` pins
+  "warm => 0 calls" and "empty cache => fail-closed dispatch (calls > 0)".
+- `_target_file_present` is deliberately re-statted on every hit (a renamed or
+  deleted import target must make a warm hit a miss — see
+  `test_cache_stale_import_target.py`), so it is not memoized.

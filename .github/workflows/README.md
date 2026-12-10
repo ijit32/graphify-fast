@@ -12,7 +12,7 @@ Three workflows guard this fork:
 skillgen jobs; upstream keeps those at
 `upstream/main:.github/workflows/ci.yml` (`git show upstream/main:.github/workflows/ci.yml`).
 
-## The two fork tools
+## The fork CI tools
 
 `tools/ci_golden_diff.py` runs the local pipeline twice for a corpus — once with
 the Rust extension (`GRAPHIFY_NATIVE=1`) and once with the fallback
@@ -41,6 +41,13 @@ the native median is not at least `--min-speedup` (default `1.03`) faster than
 Python, or if it regresses by more than `--max-regression` (default `0.02`).
 Three runs is the recommended minimum on shared runners; `--runs 1` is only for
 smoke-testing the tool.
+
+`tools/bench_semantic_cache.py` measures the semantic-cache payoff: it runs a
+corpus cold (empty cache, fake provider that pays `--sleep` per call) and warm
+(`check_semantic_cache` first, dispatching only the uncached remainder). A
+healthy cache makes the warm run do **0 LLM calls**; the tool hard-fails if it
+does not (fail closed), and gates the cold/warm wall ratio on `--min-speedup`
+(default `5.0`). It runs in the nightly `native-speedup` job.
 
 ## Notes
 
