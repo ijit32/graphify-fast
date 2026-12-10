@@ -5586,6 +5586,16 @@ def dispatch_command(cmd: str) -> None:
         # the same prompt, or the write lands where the next read won't look.
         from graphify.llm import _extraction_system as _sem_prompt_for
         sem_prompt = _sem_prompt_for(deep=deep_mode)
+        # The semantic cache keys entries on the resolved model/backend, so the
+        # read and the write below must name the SAME identity extraction uses.
+        # `backend` is resolved above; `model` is unset when no --model override
+        # was given, so resolve the backend default rather than stamping "" —
+        # llm.py resolves the same default for its checkpoints.
+        from graphify.llm import _default_model_for_backend as _sem_default_model
+        sem_cache_model = model or (
+            _sem_default_model(backend) if backend in _BACKENDS else None
+        )
+        sem_cache_backend = backend
         if semantic_files:
             sem_paths_str = [str(p) for p in semantic_files]
             if force:
@@ -5597,7 +5607,9 @@ def dispatch_command(cmd: str) -> None:
             else:
                 cached_nodes, cached_edges, cached_hyperedges, uncached_paths = (
                     _check_semantic_cache(sem_paths_str, root=target, cache_root=out_root,
-                                          mode=sem_cache_mode, prompt=sem_prompt)
+                                          mode=sem_cache_mode, prompt=sem_prompt,
+                                          model=sem_cache_model,
+                                          backend=sem_cache_backend)
                 )
             sem_cache_hits = len(semantic_files) - len(uncached_paths)
             sem_cache_misses = len(uncached_paths)
@@ -5753,6 +5765,8 @@ def dispatch_command(cmd: str) -> None:
                         mode=sem_cache_mode,
                         prompt=sem_prompt,
                         partial_source_files=_partial_semantic_files or None,
+                        model=sem_cache_model,
+                        backend=sem_cache_backend,
                     )
                 except Exception as exc:
                     print(f"[graphify extract] warning: could not write semantic cache: {exc}", file=sys.stderr)

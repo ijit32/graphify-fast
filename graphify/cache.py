@@ -135,6 +135,42 @@ def _cleanup_stale_ast_entries(ast_base: Path, current_dir: Path) -> None:
 # caller supplies its prompt; callers that don't keep the historical flat layout.
 _PROMPT_FP_LEN = 12
 
+# Semantic entries are also model/backend output: two models (or two backends)
+# summarize the same file differently, so an entry produced by one must never be
+# replayed for another. save_semantic_cache stamps the identity the caller
+# resolved onto the entry, and load_cached reads it back: a mismatch, or an
+# unstamped entry when the caller names an identity, is a MISS (fail closed).
+# The stamp lives in entry metadata rather than the path so the directory layout
+# — and therefore prune_semantic_cache — is unchanged, and callers that name no
+# identity keep the historical unrestricted behavior.
+_SEMANTIC_MODEL_KEY = "_semantic_model"
+_SEMANTIC_BACKEND_KEY = "_semantic_backend"
+
+
+def _identity_requested(model: "str | None", backend: "str | None") -> bool:
+    """True when the caller asked for a specific (backend, model) identity."""
+    return model is not None or backend is not None
+
+
+def _semantic_entry_matches_identity(
+    result: dict, model: "str | None", backend: "str | None"
+) -> bool:
+    """Whether a cached entry may be served for this (model, backend).
+
+    No identity requested is the historical unrestricted case: any entry,
+    stamped or not, may be replayed. With an identity requested both fields
+    must match exactly — including an explicit ``None`` — so an entry written
+    by another model/backend, or one predating stamping (whose producing model
+    is unknowable), is a MISS rather than a cross-model replay.
+    """
+    if not _identity_requested(model, backend):
+        return True
+    return (
+        result.get(_SEMANTIC_MODEL_KEY) == model
+        and result.get(_SEMANTIC_BACKEND_KEY) == backend
+    )
+
+
 # Count of pre-fingerprint (flat-layout) entries served this process, so
 # check_semantic_cache can report N to the user (#1939).
 _legacy_semantic_hits = 0
@@ -1496,7 +1532,9 @@ def load_cached(path: Path, root: Path = Path("."), kind: str = "ast",
                 prompt_file: "str | Path | None" = None,
                 allow_legacy: bool = True,
                 allow_partial: bool = False,
-                salt: str | None = None) -> dict | None:
+                salt: str | None = None,
+                *, model: str | None = None,
+                backend: str | None = None) -> dict | None:
     """Return cached extraction for this file if hash matches, else None.
 
     Cache key: SHA256 of file contents.
@@ -1529,6 +1567,13 @@ def load_cached(path: Path, root: Path = Path("."), kind: str = "ast",
     depends on more than the file's bytes — a file the project remaps to
     another language (#2961) parses to a different graph from the same
     content, so it must not hit the entry produced under the old extractor.
+
+    ``model`` / ``backend`` (semantic kinds) name the extraction identity this
+    run will use. When either is given, only an entry stamped with exactly that
+    pair is a hit: one written by another model or backend — or an older entry
+    with no stamp at all — is a MISS and the file is re-extracted. Omitting both
+    keeps the historical unrestricted behavior, so legacy callers (and existing
+    entries) are unaffected.
     Returns None if no cache entry or file has changed.
     """
     global _legacy_semantic_hits, _corrupt_cache_entries
@@ -1558,6 +1603,17 @@ def load_cached(path: Path, root: Path = Path("."), kind: str = "ast",
             return None
         except OSError:
             return None
+        # Model/backend identity guard. A semantic entry is only servable for
+        # the (model, backend) that produced it; a mismatch — or no stamp when
+        # the caller named an identity — is a MISS so the file is re-dispatched
+        # instead of replaying another model's extraction.
+        if kind.startswith("semantic") and isinstance(result, dict):
+            if not _semantic_entry_matches_identity(result, model, backend):
+                return None
+            # Strip the internal stamps so callers see the historical payload
+            # shape (they are write/read bookkeeping, not extraction content).
+            result.pop(_SEMANTIC_MODEL_KEY, None)
+            result.pop(_SEMANTIC_BACKEND_KEY, None)
         # A ``partial`` entry was produced from a truncated LLM response and
         # covers only part of the file's symbols. Serving it as authoritative
         # would return the incomplete node set forever until the file is
@@ -1797,11 +1853,17 @@ def _save_cached_on_disk(result: dict, p: Path, root: Path, kind: str) -> dict:
 def save_cached(path: Path, result: dict, root: Path = Path("."), kind: str = "ast",
                 cache_root: Path | None = None, prompt: "str | Path | None" = None,
                 prompt_file: "str | Path | None" = None,
-                salt: str | None = None) -> None:
+                salt: str | None = None,
+                *, model: str | None = None,
+                backend: str | None = None) -> None:
     """Save extraction result for this file.
 
     ``salt`` must match what the corresponding :func:`load_cached` passes
     (see there); it namespaces the key, not the directory.
+
+    ``model`` / ``backend`` (semantic kinds) are stamped onto the entry so
+    :func:`load_cached` can refuse to serve it to a different extraction
+    identity. Passing neither keeps the historical unstamped entry.
 
     Each semantic namespace groups entries by the first two hex digits of the cache key.
     result should be a dict with 'nodes' and 'edges' lists.
@@ -1845,6 +1907,14 @@ def save_cached(path: Path, result: dict, root: Path = Path("."), kind: str = "a
     on_disk = result
     if isinstance(result, dict):
         on_disk = _save_cached_on_disk(result, p, root, kind)
+        if kind.startswith("semantic") and _identity_requested(model, backend):
+            # Stamp a NEW top-level dict so the caller's result is never
+            # mutated (same contract as _save_cached_on_disk).
+            on_disk = {
+                **on_disk,
+                _SEMANTIC_MODEL_KEY: model,
+                _SEMANTIC_BACKEND_KEY: backend,
+            }
     h = _salted_key(
         file_hash(p, root, cache_root=cache_root, include_frontmatter=kind == "ast"),
         salt,
@@ -1971,6 +2041,8 @@ def check_semantic_cache(
     prompt: "str | Path | None" = None,
     prompt_file: "str | Path | None" = None,
     cache_root: "Path | None" = None,
+    model: str | None = None,
+    backend: str | None = None,
 ) -> tuple[list[dict], list[dict], list[dict], list[str]]:
     """Check semantic extraction cache for a list of absolute file paths.
 
@@ -1999,6 +2071,12 @@ def check_semantic_cache(
     (#1774 / #1990). With ``--out``, pass the corpus as ``root`` (so content-hash
     keys and relative-path resolution stay anchored to the source tree) and the
     output directory as ``cache_root``. Omitting it keeps ``root`` for both.
+
+    ``model`` / ``backend`` restrict hits to entries produced by that exact
+    extraction identity, mirroring the corresponding arguments of
+    :func:`save_semantic_cache`. When either is supplied, an entry written by a
+    different model/backend — or one that predates identity stamping — is
+    treated as a MISS. Omitting both keeps the historical behavior.
     """
     global _legacy_semantic_hits
     kind = "semantic" if mode is None else f"semantic-{mode}"
@@ -2014,7 +2092,8 @@ def check_semantic_cache(
         if not p.is_absolute():
             p = Path(root) / p
         result = load_cached(p, root, kind=kind, cache_root=cache_root,
-                             prompt=prompt, prompt_file=prompt_file)
+                             prompt=prompt, prompt_file=prompt_file,
+                             model=model, backend=backend)
         if result is not None:
             cached_nodes.extend(result.get("nodes", []))
             cached_edges.extend(result.get("edges", []))
@@ -2122,6 +2201,8 @@ def save_semantic_cache(
     prompt_file: "str | Path | None" = None,
     partial_source_files: Iterable[str | Path] | None = None,
     cache_root: "Path | None" = None,
+    model: str | None = None,
+    backend: str | None = None,
 ) -> int:
     """Save semantic extraction results to cache, keyed by source_file.
 
@@ -2168,6 +2249,13 @@ def save_semantic_cache(
     purposes (unchanged behaviour for existing callers). This fixes checkpoints
     and the final save going to the corpus tree instead of ``--out`` (#1990,
     #1991).
+
+    ``model`` / ``backend`` are the resolved extraction identity that produced
+    these results; they are stamped onto each entry so a run using a different
+    model or backend re-extracts instead of replaying this one. Pass the same
+    pair here as to :func:`check_semantic_cache` / :func:`load_cached`.
+    Omitting both keeps the historical unstamped entry, which identity-aware
+    readers treat as a miss.
 
     Returns the number of files cached.
     """
@@ -2380,7 +2468,8 @@ def save_semantic_cache(
                 # half-file to complete.
                 prev = load_cached(cache_path, root, kind=kind, cache_root=cache_root,
                                    prompt=prompt, prompt_file=prompt_file,
-                                   allow_legacy=False, allow_partial=True)
+                                   allow_legacy=False, allow_partial=True,
+                                   model=model, backend=backend)
                 _prev_partial = bool(prev.get("partial")) if prev else False
                 if prev:
                     result = {
@@ -2411,7 +2500,8 @@ def save_semantic_cache(
             if not is_partial and not (result.get("nodes") or result.get("hyperedges")):
                 continue
             save_cached(cache_path, result, root, kind=kind, cache_root=cache_root,
-                        prompt=prompt, prompt_file=prompt_file)
+                        prompt=prompt, prompt_file=prompt_file,
+                        model=model, backend=backend)
             saved += 1
         else:
             skipped_not_file += 1

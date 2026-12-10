@@ -2983,6 +2983,15 @@ def extract_corpus_parallel(
     """
     if max_retry_depth is None:
         max_retry_depth = _resolve_max_retry_depth()
+    # Checkpoints are stamped with the extraction model/backend so a later run
+    # using a different model never replays them. Resolve the backend default
+    # HERE, exactly as extract_files_direct does (`model or default`), or a
+    # checkpoint written with an unresolved/empty model would not match the
+    # resolved default the final save/next read stamps, and every run would
+    # miss its own checkpoints.
+    cache_model = model
+    if not cache_model and backend in BACKENDS:
+        cache_model = _default_model_for_backend(backend)
     files = [f if isinstance(f, (Path, FileSlice)) else Path(f) for f in files]
     # Split oversized splittable documents into slices that cover the whole file
     # before packing, so content past _FILE_CHAR_CAP is extracted instead of
@@ -3117,6 +3126,10 @@ def extract_corpus_parallel(
                 # authoritative: pass the partial file set so its entry is
                 # stamped ``partial: True`` and re-dispatched next run.
                 partial_source_files=_partial_source_files(result) or None,
+                # Stamp the resolved extraction identity so a run on another
+                # model/backend re-extracts instead of replaying this entry.
+                model=cache_model,
+                backend=backend,
             )
         except Exception as _exc:  # noqa: BLE001 — checkpoint is best-effort
             print(f"[graphify] incremental cache checkpoint failed: {_exc}", file=sys.stderr)
