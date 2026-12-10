@@ -52,3 +52,6 @@ paper/
 # .csproj files on open
 tests/fixtures/**/obj/
 tests/fixtures/**/bin/
+
+# Rust port build output (tools/build_native.sh)
+native/python_facts/target/

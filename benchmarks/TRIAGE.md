@@ -99,3 +99,67 @@ estimation inside chunk packing.
    Rust port.
 5. Fake-provider semantic numbers understate real parsing; re-baseline with
    recorded real responses before quoting LLM-stage gains.
+
+---
+
+# Rust port — `extractors.resolution._collect_python_facts_raw`
+
+## Why not `_augment_symbol_resolution_edges` itself
+
+Re-profiled after the Python optimizations. The wrapper is 12–17% *total* but
+**0.0% self**: every second is in tree-sitter callees.
+
+| callee | total | note |
+|---|---:|---|
+| `_collect_python_symbol_resolution_facts` | 7.55 s | |
+| └ `_collect_python_facts_for_path` | 7.34 s | 112 calls |
+|   ├ `_walk_python_tree` | 3.91 s | 3.1M Python-side node visits |
+|   └ `Parser.parse` | 1.48 s | C, not portable |
+| `_resolve_cross_file_imports` | 1.39 s | re-parses trees |
+| `_apply_symbol_resolution_facts` | 0.20 s | pure data, too small |
+| `_collect_js_symbol_resolution_facts` | 0.02 s | |
+
+`_resolve_cross_file_imports` and the fact collectors all take tree-sitter
+`Node`s (and mutate closure state), which fast-anything cannot record — its
+boundary is plain JSON data in **and** out. Porting the wrapper alone therefore
+saves nothing.
+
+## What was ported
+
+Split the Python work at its natural boundary:
+
+- **New pure function `_collect_python_facts_raw(source_text) -> dict`** — parses
+  the source, walks the tree once, and returns path-free records (`bodies`,
+  `imports`, `local_scopes`, `uses`). No filesystem, no `Path`. This is the
+  JSON-portable unit.
+- `_collect_python_facts_for_path` keeps the on-disk module resolution
+  (`_resolve_python_module_path`, namespace packages, submodule probing) and
+  builds `_SymbolResolutionFacts` from the raw records.
+
+The refactor is behaviour-preserving: for 59 of 60 sampled files the serialized
+facts are byte-identical (the 60th is the edited file), and the whole
+`graphify/` graph is identical outside `extractors/resolution.py`
+(6074 nodes / 12388 edges compared by id, ignoring community numbering).
+
+## Port result
+
+- Crate: `native/python_facts/` (tracked; mirrors `.fast/ports/...`).
+- Deps: `tree-sitter 0.25`, `tree-sitter-python 0.25` (same grammar as the
+  Python binding 0.25.2 / 0.25.0), PyO3 0.30 `abi3-py310`.
+- `fast-anything verify`: **396/396** replay cases match (90 recorded + 22 held
+  out + 84 edge + 200 derived).
+- Micro per call: **20.1 ms → 11.5 ms (1.7×)**.
+- Whole app (`fast-anything bench`, 4-core i5-4570S): **median −6.47% wall**,
+  CPU **1.068×**.
+- Tests: 13,468 passed with the port enabled; fallback
+  (`FAST_ANYTHING_DISABLE=1` / `GRAPHIFY_NATIVE=0`) also passes.
+
+## Build
+
+```sh
+tools/build_native.sh        # cargo build --release + copy the abi3 .so to native/python_facts/lib
+```
+
+The loader at the bottom of `resolution.py` looks in `.fast/lib` (fast-anything)
+and `native/python_facts/lib` (fresh clone), and falls back to Python if neither
+imports.
