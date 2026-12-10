@@ -71,4 +71,4 @@ The native port produces **identical graphs** to the pure‑Python fallback:
 
 ---
 
-*This fork does not include Graphify Cloud / always‑on features, the full 20+ assistant platform skill matrix, or the broader input‑type support of the upstream project. It provides a performance‑optimized install path for users who want Rust acceleration without modifying their existing `graphify` setup.*
+*This fork does not include Graphify Cloud / always‑on features, the full 20+ assistant platform skill matrix, or the broader input‑type support of the upstream project. It provides a performance‑optimized install path for users who want Rust acceleration without modifying their existing `graphify` setup.*test rebuild trigger
