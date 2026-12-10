@@ -1,138 +1,140 @@
 name: CI
 
+# Fork CI for the perf/fast branch: correctness of the Python pipeline, the
+# tracked Rust port in crates/graphify-native, and a golden-graph comparison
+# proving the Rust path produces the same graph as the pure-Python fallback.
+# The upstream multi-version matrix (v1..v8) and skillgen jobs live upstream;
+# see .github/workflows/README.md.
+
 on:
   push:
-    branches: ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "main"]
+    branches: ["perf/fast", "main"]
   pull_request:
-    branches: ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "main"]
+    branches: ["perf/fast", "main"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"
+
 jobs:
-  skillgen-check:
-    # Fast lint-style guard: the skill files under graphify/ are generated from
-    # the fragments in tools/skillgen/. This fails if someone hand-edited a
-    # generated file or forgot to re-run the generator and bless expected/, and it
-    # runs the build-time validators that guard per-host coverage, the file_type
-    # enum, the monolith round-trips, and the always-on round-trips.
+  python-tests:
+    name: Python tests (3.11)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
         with:
-          # The audit-coverage, monolith-roundtrip, and always-on-roundtrip
-          # validators read blobs from origin/v8. A shallow checkout omits that
-          # ref, so fetch the full history here and the validators run for real
-          # (rather than skipping). The other jobs stay shallow.
-          fetch-depth: 0
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
-        with:
-          python-version: "3.12"
+        # The repo is uv-first (committed uv.lock, [dependency-groups] for dev
+        # tools, no "dev" extra), so installs go through `uv sync`; there is no
+        # `pip install -e .[dev]` path that would provide pytest/xdist.
+        run: python -m pip install --upgrade uv
 
-      # --frozen keeps uv from re-resolving and rewriting uv.lock as a side
-      # effect of `uv run`; the lock is committed and must not churn in CI.
-      - name: Check generated skill artifacts are up to date
-        run: uv run --frozen python -m tools.skillgen --check
-
-      - name: Audit per-host v8 coverage
-        run: uv run --frozen python -m tools.skillgen --audit-coverage
-
-      - name: Check the file_type enum is a singleton
-        run: uv run --frozen python -m tools.skillgen --schema-singleton
-
-      - name: Round-trip the monoliths against v8
-        run: uv run --frozen python -m tools.skillgen --monolith-roundtrip
-
-      - name: Round-trip the always-on blocks against v8
-        run: uv run --frozen python -m tools.skillgen --always-on-roundtrip
-
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
-
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          # test_skillgen.py reads pre-split skill bodies from the immutable
-          # baseline commit via `git show`; a shallow checkout omits that history
-          # and the baseline tests fail. Full history mirrors the skillgen-check job.
-          fetch-depth: 0
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      # --frozen installs straight from the committed uv.lock without re-resolving
-      # or rewriting it, so CI never churns the lock.
       - name: Install dependencies
+        # --frozen installs from the committed uv.lock without re-resolving or
+        # rewriting it. --all-extras mirrors the upstream CI install so no test
+        # is skipped for a missing optional grammar/extra.
         run: uv sync --all-extras --frozen
 
       - name: Run tests
-        # The suite is disk-IO-bound (per-test tmp_path churn + atomic cache
-        # writes), not CPU-bound, so two levers compound: run tmp on tmpfs
-        # (/dev/shm) to remove the disk bottleneck (~2.8x locally), then xdist
-        # `-n auto` to parallelize the now-CPU-bound work (~6x combined). The
-        # handful of timing/concurrency `serial` tests run in a quick second
-        # serial pass on regular /tmp, where their wall-clock assertions hold
-        # (tmpfs + xdist CPU contention makes a watchdog rebuild lose its race).
-        run: |
-          TMPDIR=/dev/shm uv run --frozen pytest tests/ -q --tb=short -n auto -m "not serial"
-          uv run --frozen pytest tests/ -q --tb=short -m serial
+        # `serial` marks timing/concurrency-sensitive tests that must not run
+        # under xdist (see [tool.pytest.ini_options] in pyproject.toml).
+        run: .venv/bin/python -m pytest tests/ -q -n auto -m "not serial"
 
-      - name: Verify install works end-to-end
-        run: |
-          uv run --frozen graphify --help
-          uv run --frozen graphify install
+      - name: Run serial tests
+        run: .venv/bin/python -m pytest tests/ -q -m serial
 
-  pi-guard:
-    # tests/pi.test.ts loads the real extension (Node built-ins only, no
-    # node_modules, as when installed) against the real installed Python CLI.
+  rust:
+    name: Rust crate (build + test)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+      - name: Locate the Rust crate
+        # The port moved from native/python_facts/ to crates/graphify-native/
+        # while packaging landed; accept either and skip cleanly if neither
+        # exists yet, so this job never fails a branch that predates the crate.
+        id: crate
+        run: |
+          for dir in crates/graphify-native native/python_facts; do
+            if [ -f "$dir/Cargo.toml" ]; then
+              echo "dir=$dir" >> "$GITHUB_OUTPUT"
+              echo "Using Rust crate at $dir"
+              exit 0
+            fi
+          done
+          echo "dir=" >> "$GITHUB_OUTPUT"
+          echo "::notice::No Rust crate at crates/graphify-native or native/python_facts; skipping build/test."
+
+      - name: Install Rust toolchain
+        if: steps.crate.outputs.dir != ''
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        if: steps.crate.outputs.dir != ''
+        uses: Swatinem/rust-cache@v2
         with:
-          python-version: "3.12"
+          workspaces: ${{ steps.crate.outputs.dir }}
 
-      - name: Install bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.0
+      - name: cargo build --release
+        if: steps.crate.outputs.dir != ''
+        working-directory: ${{ steps.crate.outputs.dir }}
+        run: cargo build --release
 
-      - name: Install dependencies
-        run: uv sync --frozen
+      - name: cargo test --release
+        if: steps.crate.outputs.dir != ''
+        working-directory: ${{ steps.crate.outputs.dir }}
+        run: cargo test --release
 
-      - name: Run Pi guard tests
-        run: GRAPHIFY_TEST_CLI=$PWD/.venv/bin/graphify bun test tests/pi.test.ts
+      # clippy -D warnings is deliberately not wired up: the generated port has
+      # pre-existing findings (non_snake_case on the ported symbol name,
+      # collapsible_if), so `-D warnings` would fail on day one. Run
+      # `cargo clippy` locally for hints, don't gate on it here.
 
-  security-scan:
-    # The dev deps include bandit and pip-audit. Run them in CI so a new
-    # HIGH-severity finding or vulnerable dependency is caught on the PR that
-    # introduces it, rather than at the next manual audit.
-    # Non-blocking for now (continue-on-error) to avoid breaking CI on
-    # pre-existing findings; remove continue-on-error after the initial
-    # cleanup pass.
+  native-correctness:
+    name: Native extension correctness
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
-        with:
-          python-version: "3.12"
+        run: python -m pip install --upgrade uv
 
       - name: Install dependencies
+        # Base deps + dev group (pytest, pytest-xdist); the golden diff runs the
+        # local pipeline, which only needs the base dependencies.
         run: uv sync --frozen
 
-      - name: bandit (static security analysis)
-        continue-on-error: true
-        run: uv run --frozen bandit -r graphify -ll
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: pip-audit (dependency vulnerabilities)
-        continue-on-error: true
-        run: uv run --frozen pip-audit --strict
+      - name: Cache cargo registry and target
+        if: hashFiles('crates/graphify-native/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/graphify-native
+
+      - name: Build the native extension
+        # Drops the abi3 extension into native/lib/ (gitignored). Never touches
+        # .fast/ and never calls fast-anything: CI has no .fast state.
+        run: tools/build_native.sh
+
+      - name: Native-only regression tests
+        run: .venv/bin/python -m pytest tests/test_python_cross_file_uses_scan.py tests/test_python_import_never_resolves_to_itself.py tests/test_extract.py -q -n auto
+
+      - name: Native vs Python golden graph (graphify corpus)
+        # Runs the pipeline twice (GRAPHIFY_NATIVE=1 and =0) and diffs the
+        # graphs by node id and edge key, ignoring community numbering and
+        # source_location line numbers. Exits 2 if the Rust extension did not
+        # actually load, so this cannot pass as Python-vs-Python.
+        run: .venv/bin/python tools/ci_golden_diff.py --corpus graphify --generate

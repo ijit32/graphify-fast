@@ -1,0 +1,56 @@
+name: Nightly native speed-up
+
+# Guards the reason the Rust port exists: the native path must stay measurably
+# faster than the pure-Python fallback. Daily (not per-PR) because timings on
+# shared runners are noisy; a PR-time slowdown is caught by review, while a
+# silent loss of the speed-up shows up here within a day.
+#
+# Uses medians of 3 cold-cache runs per path, alternating native and Python so
+# slow drift hits both sides. Locally:
+#   tools/build_native.sh
+#   .venv/bin/python tools/ci_bench.py --corpus graphify --runs 3 --min-speedup 1.03
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  native-speedup:
+    name: Native speed-up vs Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        run: python -m pip install --upgrade uv
+
+      - name: Install dependencies
+        # Tools + dev group from the committed lock; no optional extras needed
+        # to run the local pipeline.
+        run: uv sync --frozen
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        if: hashFiles('crates/graphify-native/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/graphify-native
+
+      - name: Build the native extension
+        run: tools/build_native.sh
+
+      - name: Benchmark (median of 3 cold runs per path)
+        run: .venv/bin/python tools/ci_bench.py --corpus graphify --runs 3 --min-speedup 1.03
