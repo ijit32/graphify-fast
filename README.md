@@ -30,6 +30,44 @@
   <a href="https://www.ycombinator.com/companies/graphify-labs"><img src="https://img.shields.io/badge/Y%20Combinator-S26-F0652F?style=flat&logo=ycombinator&logoColor=white" alt="YC S26"/></a>
 </p>
 
+---
+
+<p align="center">
+  <b>This is <code>ijit32/graphify-fast</code> — a performance‑focused fork</b> of <a href="https://github.com/Graphify-Labs/graphify">Graphify-Labs/graphify</a>.
+</p>
+
+<p align="center">
+  It exists to host the <b>M1–M5 milestones</b> from the fast-anything speed‑up project:
+</p>
+
+<ul>
+  <li><b>M1–M2a</b> — Rust port of <code>_collect_python_facts_raw</code> into <code>crates/graphify-native</code> (abi3‑py311, 1.7× per‑call, −6.5% app wall).</li>
+  <li><b>M2b</b> — Semantic-cache payoff: warm run makes <b>0 LLM calls</b>; gates ≥5× cold/warm speedup; pins warm⇒0 calls + empty-cache fail-closed.</li>
+  <li><b>M3</b> — Rust‑backed <code>_python_local_bound_names</code> precompute: 18,776 func defs across 983 files verified byte‑for‑byte ≡ Python; 2 dispatch call sites inside <code>_extract_generic</code> now O(1) dict lookup.</li>
+  <li><b>M4</b> — <code>graphify-fast</code> console script entry point (<code>graphify-fast = "graphify.__main__:main"</code> in <code>pyproject.toml</code>); wheel built + installed; <code>FAST_ANYTHING_DISABLE</code> unset + <code>GRAPHIFY_NATIVE=1</code> auto‑activated.</li>
+  <li><b>M5</b> — Weekly upstream/<code>v8</code> merge job (<code>.github/workflows/weekly-upstream-merge.yml</code>): cron (Mon 04:00 UTC) + manual dispatch, merge + full test suite, golden‑graph diff, semantic‑cache gate, push on success / leave unchanged on failure.</li>
+</ul>
+
+<p align="center">
+  <b>How this fork differs from <code>Graphify-Labs/graphify</code>:</b>
+</p>
+
+<ul>
+  <li><b>No LLM dependency for local extraction.</b> All M1–M5 work is code‑only (tree-sitter AST, no API keys). The upstream graphify requires an LLM key for semantic extraction.</li>
+  <li><b>Performance milestones.</b> This repo tracks the 5‑phase speed‑up plan (Rust ports, semantic cache, console script, weekly merge). The upstream repo does not include these.</li>
+  <li><b>Feature flags.</b> <code>GRAPHIFY_NATIVE=0</code>, <code>FAST_ANYTHING_DISABLE=1</code> fall back to pure Python; the upstream graphify has no such flags.</li>
+  <li><b>Install path.</b> <code>uv tool install git+https://github.com/ijit32/graphify-fast@perf/fast</code> (needs Rust toolchain) or <code>uv tool install ./graphifyy_fast-*.whl</code> (no toolchain). Upstream uses <code>pip install graphifyy</code>.</li>
+  <li><b>Console script.</b> <code>graphify-fast</code> activates the native Rust acceleration; the upstream <code>graphify</code> command does not.</li>
+  <li><b>CI.</b> Weekly merge job + nightly native speed‑up gate + semantic-cache payoff gate are specific to this fork.</li>
+</ul>
+
+<p align="center">
+  The upstream repository <a href="https://github.com/Graphify-Labs/graphify">Graphify-Labs/graphify</a> provides the always‑on graph layer, monorepo cross‑repo support, formal verification, SDLC connectors (Sentry/Jira), and the full suite of 20+ assistant platform integrations. This fork exists solely to develop, test, and ship the performance milestones listed above; it does not include the Graphify Cloud / always‑on features, the full platform skill matrix, or the broader input‑type support of the upstream project.
+</p>
+
+---
+
+
 <p align="center">
   <b>Shared codebase context for agents and humans.</b>
   <br/>
