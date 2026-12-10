@@ -14,7 +14,7 @@ from scripts.sync_plugin_manifests import read_package_version, sync_manifests  
 
 def test_plugin_manifests_exist_and_pin_package_version():
     version = read_package_version(REPO_ROOT / "pyproject.toml")
-    expected_pkg = f"graphifyy[sql,mcp]=={version}"
+    expected_pkg = f"graphify-fast[sql,mcp]=={version}"
 
     marketplace = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
     assert marketplace["name"] == "graphify"
@@ -38,7 +38,7 @@ def test_plugin_manifests_exist_and_pin_package_version():
 
 def test_plugin_hooks_json_matches_expected_matchers_and_version():
     version = read_package_version(REPO_ROOT / "pyproject.toml")
-    expected_pkg = f"graphifyy[sql,mcp]=={version}"
+    expected_pkg = f"graphify-fast[sql,mcp]=={version}"
     hooks_doc = json.loads((REPO_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     hooks = hooks_doc["hooks"]
 
@@ -81,9 +81,9 @@ def test_sync_manifests_bumps_versions_in_isolated_copy(tmp_path):
 
     assert json.loads((tmp_path / ".claude-plugin" / "marketplace.json").read_text())["metadata"]["version"] == "9.9.9"
     assert json.loads((tmp_path / ".claude-plugin" / "plugin.json").read_text())["mcpServers"]["graphify"]["args"] == [
-        "--from", "graphifyy[sql,mcp]==9.9.9", "graphify-mcp"
+        "--from", "graphify-fast[sql,mcp]==9.9.9", "graphify-mcp"
     ]
     assert json.loads((tmp_path / ".codex-plugin" / "plugin.json").read_text())["version"] == "9.9.9"
     hooks_text = (tmp_path / "hooks" / "hooks.json").read_text()
-    assert "graphifyy[sql,mcp]==9.9.9" in hooks_text
+    assert "graphify-fast[sql,mcp]==9.9.9" in hooks_text
     assert (tmp_path / "skills" / "graphify" / "SKILL.md").exists()

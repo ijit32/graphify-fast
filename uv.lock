@@ -1010,7 +1010,7 @@ wheels = [
 ]
 
 [[package]]
-name = "graphifyy"
+name = "graphify-fast"
 version = "0.9.129"
 source = { editable = "." }
 dependencies = [

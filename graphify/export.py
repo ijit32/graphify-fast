@@ -207,7 +207,7 @@ def _graphify_version() -> str | None:
     try:
         from importlib.metadata import version
 
-        return version("graphifyy")
+        return version("graphify-fast")
     except Exception:
         return None
 

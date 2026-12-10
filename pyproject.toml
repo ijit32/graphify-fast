@@ -3,7 +3,7 @@ requires = ["setuptools>=83.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "graphifyy"
+name = "graphify-fast"
 version = "0.9.129"
 description = "AI coding assistant skill (Claude Code, CodeBuddy, Codex, OpenCode, Kilo Code, Cursor, Gemini CLI, Aider, OpenClaw, Factory Droid, Trae, Hermes, Kiro, Pi, Devin CLI, Google Antigravity) - turn any folder of code, docs, papers, images, or videos into a queryable knowledge graph"
 readme = "README.md"
@@ -130,9 +130,9 @@ sql = ["tree-sitter-sql"]
 pascal = ["tree-sitter-pascal"]
 # tree-sitter-dm (BYOND DreamMaker) ships only a Windows wheel, so on Linux/Mac it
 # must compile from source (needs a C toolchain + python3-dev). Keeping it optional
-# avoids breaking the default `uv tool install graphifyy` for everyone (#1104).
+# avoids breaking the default `uv tool install graphify-fast` for everyone (#1104).
 # Capped <0.26: the 0.26.0 grammar changed the type-path node shape, so
-# extract_dm() stops finding type definitions (a fresh `uvx --from graphifyy[dm]`
+# extract_dm() stops finding type definitions (a fresh `uvx --from graphify-fast[dm]`
 # would otherwise pull it and silently break DM extraction). uv.lock pins 0.25.1.
 dm = ["tree-sitter-dm>=0.25,<0.26"]
 terraform = ["tree-sitter-hcl"]
@@ -183,8 +183,8 @@ dev = [
 ]
 
 [tool.uv]
-# Install via: uv tool install graphifyy
-# Run without installing: uvx graphifyy install
+# Install via: uv tool install graphify-fast
+# Run without installing: uvx graphify-fast install
 package = true
 
 [tool.setuptools]

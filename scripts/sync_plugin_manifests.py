@@ -22,7 +22,7 @@ def sync_manifests(version: str | None = None, root: Path | None = None) -> list
     """Update plugin manifest versions, uvx pin args, and bundled skills/ directory."""
     repo = root or ROOT
     ver = version or read_package_version(repo / "pyproject.toml")
-    pkg_spec = f"graphifyy[sql,mcp]=={ver}"
+    pkg_spec = f"graphify-fast[sql,mcp]=={ver}"
     updated: list[Path] = []
 
     marketplace_path = repo / ".claude-plugin" / "marketplace.json"
@@ -49,7 +49,7 @@ def sync_manifests(version: str | None = None, root: Path | None = None) -> list
             for hook in entry.get("hooks", []):
                 cmd = hook.get("command", "")
                 hook["command"] = re.sub(
-                    r"graphifyy\[sql,mcp\]==\S+",
+                    r"graphify-fast\[sql,mcp\]==\S+",
                     pkg_spec,
                     cmd,
                 )

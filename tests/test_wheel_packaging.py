@@ -99,7 +99,7 @@ def wheel_namelist(tmp_path_factory) -> set[str]:
         # below exist to catch (or a genuinely broken checkout); skipping hid
         # exactly that, reporting 133 green skips instead (#4603).
         pytest.fail(f"wheel build failed in this env:\n{proc.stderr[-800:]}")
-    wheels = list(out.glob("graphifyy-*.whl"))
+    wheels = list(out.glob("graphify_fast-*.whl"))
     assert wheels, "no wheel produced"
     with zipfile.ZipFile(max(wheels, key=lambda p: p.stat().st_mtime)) as z:
         return set(z.namelist())

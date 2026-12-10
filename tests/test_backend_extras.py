@@ -1,7 +1,7 @@
 """The claude backend must be installable via an extra, and the missing-package
 message must point uv-tool users at the right command.
 
-Friction this guards: `uv tool install graphifyy` puts graphify in an isolated
+Friction this guards: `uv tool install graphify-fast` puts graphify in an isolated
 venv. A user with ANTHROPIC_API_KEY set then hit "anthropic package required"
 with no extra to satisfy it (claude was the only backend with no `[extra]`), and
 the message said `pip install anthropic`, which does not reach a uv tool venv.
@@ -67,7 +67,7 @@ def test_video_extra_caps_pyav_below_19():
 def test_backend_pkg_hint_points_at_uv_tool_and_extra():
     msg = _backend_pkg_hint("anthropic", "anthropic")
     assert "uv tool install" in msg
-    assert 'graphifyy[anthropic]' in msg
+    assert 'graphify-fast[anthropic]' in msg
     assert "pip install anthropic" in msg  # pip/venv fallback still mentioned
 
 
@@ -110,7 +110,7 @@ def test_requires_python_is_capped_below_an_unsupported_interpreter():
     """requires-python must keep an upper bound so uv/pip never auto-select a
     Python newer than our C-extension deps ship wheels for (#5134).
 
-    Without the cap, `uv tool install graphifyy` on a fresh machine installs the
+    Without the cap, `uv tool install graphify-fast` on a fresh machine installs the
     newest cpython (e.g. 3.15), tree-sitter has no wheel for it, pip falls back to
     a source build, and the install dies with `No such file or directory: 'cc'`.
     The cap makes uv/pip pick a wheel-having interpreter (3.14) by default.

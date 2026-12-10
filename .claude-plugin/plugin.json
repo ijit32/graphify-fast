@@ -16,7 +16,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "graphifyy[sql,mcp]==0.9.129",
+        "graphify-fast[sql,mcp]==0.9.129",
         "graphify-mcp"
       ]
     }

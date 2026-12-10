@@ -20,7 +20,7 @@ The upstream `graphify` command is the official tool for building knowledge grap
 |--------|----------------|----------------------|
 | **Native acceleration** | Rust port active by default (`GRAPHIFY_NATIVE=1`, `FAST_ANYTHING_DISABLE` unset) | Pure Python; no Rust acceleration |
 | **Feature flags** | `GRAPHIFY_NATIVE=0` / `FAST_ANYTHING_DISABLE=1` → fall back to Python | No flags — LLM always required for semantic extraction |
-| **Install** | `uv tool install graphify-fast` (or `graphify-fast` wheel) | `pip install graphifyy` (universal wheel) |
+| **Install** | `uv tool install graphify-fast` (or `graphify-fast` wheel) | `pip install graphify-fast` (universal wheel) |
 | **Console script** | `graphify-fast` command | `graphify` command |
 | **CI / gates** | Nightly native speed‑up gate + semantic‑cache payoff gate | Standard CI only |
 | **Graph output** | Identical to upstream (native ON/OFF produce same graph) | N/A |
@@ -32,8 +32,8 @@ The upstream `graphify` command is the official tool for building knowledge grap
 uv tool install graphify-fast
 
 # Alternative: no Rust toolchain needed
-uv tool install graphifyy   # installs graphify (upstream)
-# Then: uv tool install ./graphifyy_fast-0.9.129-py3-none-any.whl  # adds graphify-fast
+uv tool install graphify-fast   # installs graphify (upstream)
+# Then: uv tool install ./graphify-fast_fast-0.9.129-py3-none-any.whl  # adds graphify-fast
 
 # After install, in your AI assistant:
 /graphify-fast .
