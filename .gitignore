@@ -53,5 +53,7 @@ paper/
 tests/fixtures/**/obj/
 tests/fixtures/**/bin/
 
-# Rust port build output (tools/build_native.sh)
-native/python_facts/target/
+# Rust native extension build output (tools/build_native.sh)
+crates/graphify-native/target/
+# Built extension copied here for graphify._native to import (*.so already ignored)
+native/lib/

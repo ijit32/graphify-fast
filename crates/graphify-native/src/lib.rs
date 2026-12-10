@@ -1,5 +1,7 @@
 //! Rust port of graphify.extractors.resolution._collect_python_facts_raw.
 //!
+//! Exposed to Python as `graphify_native.collect_python_facts_raw`.
+//!
 //! Parses Python source with the same tree-sitter grammar the Python binding
 //! uses and walks the tree once, producing the path-free, JSON-shaped records
 //! that `_collect_python_facts_for_path` turns into symbol-resolution facts.
@@ -255,7 +257,7 @@ fn import_in_function(node: Node) -> bool {
 }
 
 #[pyfunction]
-fn _collect_python_facts_raw(py: Python<'_>, source_text: &str) -> PyResult<Py<PyAny>> {
+fn collect_python_facts_raw(py: Python<'_>, source_text: &str) -> PyResult<Py<PyAny>> {
     let src = source_text.as_bytes();
 
     let mut parser = Parser::new();
@@ -436,9 +438,7 @@ fn _collect_python_facts_raw(py: Python<'_>, source_text: &str) -> PyResult<Py<P
 }
 
 #[pymodule]
-fn fa_graphify_extractors_resolution__collect_python_facts_raw(
-    m: &Bound<'_, PyModule>,
-) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(_collect_python_facts_raw, m)?)?;
+fn graphify_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(collect_python_facts_raw, m)?)?;
     Ok(())
 }

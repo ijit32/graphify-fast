@@ -143,9 +143,10 @@ facts are byte-identical (the 60th is the edited file), and the whole
 
 ## Port result
 
-- Crate: `native/python_facts/` (tracked; mirrors `.fast/ports/...`).
+- Crate: `crates/graphify-native/` (tracked; started as the fast-anything port in
+  `.fast/ports/...`). Python module: `graphify_native.collect_python_facts_raw`.
 - Deps: `tree-sitter 0.25`, `tree-sitter-python 0.25` (same grammar as the
-  Python binding 0.25.2 / 0.25.0), PyO3 0.30 `abi3-py310`.
+  Python binding 0.25.2 / 0.25.0), PyO3 0.30 `abi3-py311`.
 - `fast-anything verify`: **396/396** replay cases match (90 recorded + 22 held
   out + 84 edge + 200 derived).
 - Micro per call: **20.1 ms → 11.5 ms (1.7×)**.
@@ -157,9 +158,8 @@ facts are byte-identical (the 60th is the edited file), and the whole
 ## Build
 
 ```sh
-tools/build_native.sh        # cargo build --release + copy the abi3 .so to native/python_facts/lib
+tools/build_native.sh        # cargo build --release + copy the abi3 .so to native/lib/
 ```
 
-The loader at the bottom of `resolution.py` looks in `.fast/lib` (fast-anything)
-and `native/python_facts/lib` (fresh clone), and falls back to Python if neither
-imports.
+`graphify/_native.py` looks in `native/lib` (the built crate) and `.fast/lib`
+(legacy fast-anything layout), and falls back to Python if neither imports.

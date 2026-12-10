@@ -6315,23 +6315,16 @@ def _pascal_resolve_class(from_path: Path, class_name: str) -> str | None:
     return None
 
 # >>> fast-anything: graphify.extractors.resolution._collect_python_facts_raw >>>
-# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 or GRAPHIFY_NATIVE=0 runs
-# the Python above instead. Rebuild the tracked port with tools/build_native.sh.
+# Uses the verified Rust port (crates/graphify-native) when it is built.
+# FAST_ANYTHING_DISABLE=1 or GRAPHIFY_NATIVE=0 runs the Python above instead.
+# Rebuild the tracked port with tools/build_native.sh.
 # Undo with:  fast-anything disable graphify.extractors.resolution._collect_python_facts_raw
 def _fast_anything_load():
-    import os, sys
-    if os.environ.get("FAST_ANYTHING_DISABLE") or os.environ.get("GRAPHIFY_NATIVE", "1") == "0":
-        return None
-    repo = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
-    for lib in (os.path.join(repo, ".fast", "lib"),
-                os.path.join(repo, "native", "python_facts", "lib")):
-        if os.path.isdir(lib) and lib not in sys.path:
-            sys.path.append(lib)
     try:
-        from fa_graphify_extractors_resolution__collect_python_facts_raw import _collect_python_facts_raw
-    except ImportError:
+        from graphify._native import get_collect_python_facts_raw
+    except Exception:
         return None
-    return _collect_python_facts_raw
+    return get_collect_python_facts_raw()
 _collect_python_facts_raw = _fast_anything_load() or _collect_python_facts_raw
 del _fast_anything_load
 # <<< fast-anything: graphify.extractors.resolution._collect_python_facts_raw <<<
