@@ -1,10 +1,48 @@
-## hooks
+# graphify reference: commit hook and native CLAUDE.md integration
 
-`graphify-fast install` auto-rebuilds on commit + branch checkout (run `graphify-fast update .` after `git pull`: see "Recommended workflow" below).
+Load this when the user asked to install the post-commit hook or wire graphify into a project's CLAUDE.md.
 
-This adds a `graphify-fast` hook that fires automatically before search-style tool calls (and, on Claude Code, before reading source files one by one via the Read/Glob tools, or via `cat`, `head`, `tail`, `sed -n` and similar readers in Bash) and nudges your assistant toward the graph path.
+## For git commit hook
 
-- **Hook platforms** (Claude Code, Gemini CLI): a hook fires automatically before search-style tool calls (and, on Claude Code, before reading source files one by one via the Read/Glob tools, or via `cat`, `head`, `tail`, `sed -n` and similar readers in Bash) and nudges your assistant toward the graph path.
-- **Instruction-file platforms** (Codex, OpenCode, Cursor, etc.): persistent instruction files (`AGENTS.md`, `.cursor/rules/`, etc.) provide the same query-first guidance.
+Install a post-commit hook that auto-rebuilds the graph after every commit. No background process needed - triggers once per commit, works with any editor.
 
-`graphify-fast install` installs the local assistant integration; it does not establish an MCP connection. An MCP client does not need to run local CLI queries to use its connected server. A locally hosted server still needs its own graphify-fast installation and graph, while a hosted connection may serve a graph that is not present in the client's working directory. If the expected tools are missing, check the relevant CLI installation or MCP connection rather than treating the other setup's instructions as interchangeable.
+```bash
+graphify hook install    # install
+graphify hook uninstall  # remove
+graphify hook status     # check
+```
+
+After every `git commit`, the hook detects which code files changed (via `git diff HEAD~1`), re-runs AST extraction on those files, and rebuilds `graph.json` and `GRAPH_REPORT.md`. Doc/image changes are ignored by the hook - run `/graphify --update` manually for those.
+
+If a post-commit hook already exists, graphify appends to it rather than replacing it.
+
+---
+
+## For native CLAUDE.md integration
+
+Run once per project to make graphify always-on in Claude Code sessions:
+
+```bash
+graphify claude install
+```
+
+This writes a `## graphify` section to the local `CLAUDE.md` that instructs Claude to check the graph before answering codebase questions and rebuild it after code changes. No manual `/graphify` needed in future sessions.
+
+```bash
+graphify claude uninstall  # remove the section
+```
+
+## Source-read freshness
+
+The source-read guard treats a file newer than `graph.json` as potentially stale,
+but a checkout can refresh timestamps without changing content. For newer files,
+the guard checks the exact project-relative path (or an exact legacy absolute
+path) in the configured output directory's extraction manifest. Every populated
+AST/semantic hash must match the current content; a matching tier cannot hide a
+stale tier. Unchanged content retains the normal graph guidance and strict-mode
+first-read deny.
+
+Missing, unreadable, malformed or oversized manifests, unknown paths, and absent
+or invalid hashes retain the conservative stale soft nudge. A `needs_update`
+marker always softens the guard, even when content matches. Older-mtime files
+are not hashed; this is a checkout-timestamp check, not a full freshness audit.
