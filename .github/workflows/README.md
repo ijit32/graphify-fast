@@ -1,12 +1,22 @@
 # Fork CI (perf/fast)
 
-Three workflows guard this fork:
+Fork-owned workflows:
 
 | Workflow | Trigger | What it protects |
 | --- | --- | --- |
 | `ci.yml` | push/PR to `perf/fast` and `main`, manual | Python suite, Rust crate build/test, native-vs-Python golden graph |
 | `nightly-bench.yml` | daily cron, manual | the Rust port's speed-up over the pure-Python fallback |
-| `pr-management.yml`, `publish.yml`, `welcome.yml`, `release-graph.yml` | unchanged upstream workflows | PR metadata, releases |
+| `weekly-upstream-merge.yml` | weekly cron, manual | merges `upstream/v8` into `perf/fast`, runs the full suite + gates, then fast-forwards `main` |
+| `publish-pypi.yml` | push of a `v*` tag | builds sdist+wheel and uploads `graphify-fast` to PyPI (`PYPI_TOKEN`) |
+
+Unchanged upstream workflows: `pr-management.yml`, `welcome.yml`,
+`release-graph.yml`. Upstream's `publish.yml` (trusted publishing for the
+`graphifyy` package) was removed: its PyPI publisher is scoped to
+`Graphify-Labs/graphify`, so it could never publish this fork.
+
+`main` is a mirror of `perf/fast`: commit to `perf/fast` only, and the weekly
+job fast-forwards `main` (a diverged `main` makes that job fail loudly instead
+of being overwritten).
 
 `ci.yml` here replaces the upstream multi-version (`v1`..`v8`) matrix and the
 skillgen jobs; upstream keeps those at

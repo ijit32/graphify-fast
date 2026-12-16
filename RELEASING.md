@@ -1,41 +1,67 @@
-# Releasing graphify
+# Releasing graphify-fast
 
 Maintainer-facing release process. Contributors do not need this; see
 [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose changes.
 
-graphify publishes to PyPI (package name `graphify-fast`) automatically through
-GitHub trusted publishing. There is no manual `twine` upload and no API token to
-manage.
+`graphify-fast` publishes to PyPI from a **tag push** via
+`.github/workflows/publish-pypi.yml`, authenticated with the `PYPI_TOKEN`
+repository secret (Settings → Secrets and variables → Actions). One-time
+setup:
+
+```bash
+gh secret set PYPI_TOKEN --repo ijit32/graphify-fast --body "<pypi-api-token>"
+```
+
+A token (not trusted publishing) because neither this workflow nor
+`ijit32/graphify-fast` is registered as a PyPI trusted publisher — upstream's
+OIDC workflow for the `graphifyy` package was removed for that reason.
 
 ## Steps
 
 1. **Bump the version.** Edit `version` in `pyproject.toml`.
-2. **Update the changelog.** Add a dated section for the new version at the top of
-   `CHANGELOG.md`, crediting each landed PR and its author.
-3. **Refresh the lock.** Run `uv lock` so `uv.lock` records the new version (and
-   any dependency changes).
-4. **Test on both supported interpreters.** Run the full suite on Python 3.11 and
-   3.13:
+2. **Refresh the lock.** Run `uv lock`; CI installs with `uv sync --frozen`, so a
+   stale local-project version fails the build before tests run.
+3. **Sync the plugin manifests.**
    ```bash
-   uv run pytest
-   # and against a 3.13 environment, e.g.
-   uv run --python 3.13 pytest
+   python scripts/sync_plugin_manifests.py
    ```
-5. **Commit and push `v8`.** Commit the version, changelog, and lock together,
-   then `git push origin v8`.
-6. **Cut the GitHub release.** Tag the release off `v8`:
+   `.claude-plugin/*`, `.codex-plugin/*` and `hooks/hooks.json` pin the package
+   version; `tests/test_plugin_manifests.py` fails if they drift.
+4. **Test.** Run the full suite (`uv run pytest -m "not serial"`, then the
+   `serial` marker). `CHANGELOG.md` is upstream-owned and is not edited here.
+5. **Commit to `perf/fast`, then mirror to `main`.**
    ```bash
-   gh release create vX.Y.Z --repo Graphify-Labs/graphify --target v8 \
-     --title "vX.Y.Z" --notes-file <notes>
+   git switch perf/fast && git commit -am "release: vX.Y.Z"
+   git push myfork perf/fast
+   git switch main && git merge --ff-only perf/fast && git push myfork main
    ```
-   Publishing the release fires `publish.yml` on the `release-published` event,
-   which builds the wheel/sdist and uploads to PyPI via trusted publishing. Do
-   **not** run `twine` or pass a token.
-7. **Verify the install** once PyPI has the new version (the JSON API updates
-   before the install index; use `--refresh`):
+   `main` is a mirror of `perf/fast`; never commit to `main` alone or the weekly
+   upstream job's fast-forward will fail.
+6. **Tag and push.** The tag is the release trigger:
    ```bash
-   uvx --refresh --from graphify-fast==X.Y.Z graphify --version
+   git tag vX.Y.Z
+   git push myfork vX.Y.Z
    ```
+   The workflow refuses to publish unless the `pyproject.toml` version matches
+   the tag, then builds sdist+wheel, runs `twine check`, and uploads.
+7. **Watch and verify.**
+   ```bash
+   gh run watch --repo ijit32/graphify-fast
+   uvx --refresh --from graphify-fast==X.Y.Z graphify-fast --version
+   ```
+   Confirm the files on <https://pypi.org/project/graphify-fast/#files>.
+
+## Failed or duplicate uploads
+
+PyPI rejects re-uploading an existing filename. If the upload partially
+succeeded (for example the wheel landed but the sdist did not), do **not** re-tag
+the same version: bump to the next patch version and repeat the steps. If the
+run failed before any upload (build, metadata check, or a version/tag mismatch),
+delete the tag and re-tag the same commit:
+
+```bash
+git tag -d vX.Y.Z && git push myfork --delete vX.Y.Z
+```
 
 ## Version numbering
 
