@@ -25,7 +25,7 @@ jobs:
           pip install build twine
 
       - name: Build package
-        run: python -m build --sdist --wheel dist/
+        run: python -m build --sdist --wheel --outdir dist .
 
       - name: Publish to PyPI
         env:
