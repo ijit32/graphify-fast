@@ -1,9 +1,11 @@
 name: Weekly upstream/v8 merge
 
 # Merge upstream/v8 into perf/fast and run the full test + bench suite.
-# Runs once per week; on failure the branch stays as-is (no auto-push) so a human
-# can investigate. On success the merge + test results are pushed back to
-# origin perf/fast.
+# Runs once per week; on failure the branches stay as-is (no auto-push) so a
+# human can investigate. On success the merge + test results are pushed back to
+# origin perf/fast, then `main` (the default branch) is fast-forwarded to match.
+# upstream/v8 is fetched from the upstream repository: this fork no longer has a
+# local `v8` branch.
 
 on:
   schedule:
@@ -31,13 +33,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: perf/fast
-          fetch-depth: 1
-
-      - name: Checkout upstream/v8
-        uses: actions/checkout@v4
-        with:
-          ref: v8
+          # Full history: merge-base/merge against upstream/v8 needs it.
           fetch-depth: 0
+
+      - name: Fetch upstream/v8
+        run: |
+          set -euo pipefail
+          # This fork has no local `v8` branch (upstream default moved to v8
+          # after the fork was cut), so fetch it from the upstream repository.
+          git remote add upstream https://github.com/Graphify-Labs/graphify.git
+          git fetch --no-tags upstream v8:refs/remotes/upstream/v8
 
       - name: Attempt merge upstream/v8 into perf/fast
         run: |
@@ -47,14 +52,11 @@ jobs:
             echo "::notice::upstream/v8 already ancestor of perf/fast; nothing to do."
             exit 0
           fi
-          git merge upstream/v8 --no-ff -m "merge upstream/v8 (weekly); see GH#xxxx"
-          if [ $? -ne 0 ]; then
+          if ! git merge upstream/v8 --no-ff -m "merge upstream/v8 (weekly); see GH#xxxx"; then
+            git merge --abort || true
             echo "::error::Merge conflict; resolve manually."
             exit 1
           fi
-
-      - name: Restore/checkout after merge
-        run: git checkout perf/fast
 
       - name: Install uv + dependencies
         run: |
@@ -81,13 +83,21 @@ jobs:
       - name: Publish merge result
         if: success()
         run: |
+          set -euo pipefail
           git push origin perf/fast
+          # Keep the default branch (`main`) in lockstep with the integration
+          # branch. Fast-forward only: if `main` ever diverges (hotfix pushed
+          # straight to main), this fails loudly instead of overwriting it.
+          git fetch origin main
+          git checkout -B main origin/main
+          git merge --ff-only perf/fast
+          git push origin main
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Report failure (no push)
         if: failure()
         run: |
-          echo "Weekly merge failed — perf/fast unchanged. Check logs for merge conflict or test failure."
+          echo "Weekly merge failed — perf/fast and main unchanged. Check logs for merge conflict or test failure."
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
