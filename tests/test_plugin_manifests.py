@@ -87,3 +87,31 @@ def test_sync_manifests_bumps_versions_in_isolated_copy(tmp_path):
     hooks_text = (tmp_path / "hooks" / "hooks.json").read_text()
     assert "graphify-fast[sql,mcp]==9.9.9" in hooks_text
     assert (tmp_path / "skills" / "graphify" / "SKILL.md").exists()
+
+
+def test_agent_integration_docs_use_graphify_fast_package_name():
+    """Agent-facing docs and manifests must not send users to upstream `graphifyy`.
+
+    The fork publishes as `graphify-fast`; the CLI command stays `graphify`.
+    A weekly upstream merge can reintroduce the old dist name in the fragments
+    or manifest templates, so assert the whole integration surface at once.
+    """
+    files = [
+        REPO_ROOT / "GEMINI.md",
+        REPO_ROOT / "gemini-extension.json",
+        REPO_ROOT / ".claude-plugin" / "plugin.json",
+        REPO_ROOT / ".claude-plugin" / "marketplace.json",
+        REPO_ROOT / ".codex-plugin" / "plugin.json",
+        REPO_ROOT / "hooks" / "hooks.json",
+    ]
+    files += sorted((REPO_ROOT / "skills" / "graphify").rglob("*.md"))
+    files += sorted((REPO_ROOT / "graphify").glob("skill*.md"))
+    files += sorted((REPO_ROOT / "graphify" / "skills").glob("*/references/*.md"))
+    # Sans glob-guard: a renamed dir would otherwise make the scan pass vacuously.
+    assert len(files) > 40, f"expected agent docs to scan, got {len(files)}"
+
+    stale = [str(p.relative_to(REPO_ROOT)) for p in files if "graphifyy" in p.read_text(encoding="utf-8")]
+    assert stale == [], f"agent docs still reference upstream graphifyy: {stale}"
+
+    gemini = (REPO_ROOT / "GEMINI.md").read_text(encoding="utf-8")
+    assert "graphify-fast[mcp]" in gemini

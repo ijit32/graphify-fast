@@ -4,7 +4,7 @@ This extension exposes your local Graphify knowledge graph to Gemini CLI over MC
 
 ## Setup (one time)
 
-1. Install the CLI with the MCP extra: `uv tool install "graphifyy[mcp]"` (or `pipx install "graphifyy[mcp]"`). The `[mcp]` extra is required, or `graphify-mcp` will not start.
+1. Install the CLI with the MCP extra: `uv tool install "graphify-fast[mcp]"` (or `pipx install "graphify-fast[mcp]"`). The `[mcp]` extra is required, or `graphify-mcp` will not start.
 2. Build the graph in your project: `graphify extract .` (writes `graphify-out/graph.json`).
 
 The extension runs `graphify-mcp`, which serves `graphify-out/graph.json` from the current project. Re-run `graphify extract .` (or `graphify update .`) after code changes to keep the graph current.

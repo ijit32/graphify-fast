@@ -1,43 +1,48 @@
 # graphify-fast
 
-A performance‑optimized fork of [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) — installed as `graphify-fast` to avoid conflicting with the upstream `graphify` command.
+A performance‑optimized fork of [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify), published on PyPI as `graphify-fast` (upstream is `graphifyy`).
 
 ---
 
 ## Why this repo exists
 
-The upstream `graphify` command is the official tool for building knowledge graphs from code, docs, and media. This fork provides an **alternative entry point** (`graphify-fast`) that activates native Rust acceleration before graphify's main pipeline runs, giving users a faster extraction path without modifying their workflow.
+The upstream `graphify` command is the official tool for building knowledge graphs from code, docs, and media. This fork carries a native Rust extension for the hot AST walk: when the extension is built it is used automatically, and when it is missing or disabled extraction falls back to the pure‑Python implementation.
 
 | Situation | Use |
 |-----------|-----|
-| You want native Rust acceleration without changing your workflow | `graphify-fast .` instead of `graphify .` |
-| You need to toggle the Rust port on/off | `FAST_ANYTHING_DISABLE=1` or `GRAPHIFY_NATIVE=0` unsets the port; unsetting both activates it |
-| You want a separate install that doesn't shadow upstream `graphify` | `uv tool install graphify-fast` (or the wheel) |
+| You want the native Rust path | Build `tools/build_native.sh` in a source checkout, then install that checkout (see [Install](#install)) |
+| You need to toggle the Rust port on/off | `FAST_ANYTHING_DISABLE=1` or `GRAPHIFY_NATIVE=0` disables it; unsetting both enables it |
+| You just want the CLI from PyPI | `uv tool install graphify-fast` (pure‑Python fallback) |
 
 ## Key differences from upstream `graphify`
 
 | Aspect | `graphify-fast` | `graphify` (upstream) |
 |--------|----------------|----------------------|
-| **Native acceleration** | Rust port active by default (`GRAPHIFY_NATIVE=1`, `FAST_ANYTHING_DISABLE` unset) | Pure Python; no Rust acceleration |
-| **Feature flags** | `GRAPHIFY_NATIVE=0` / `FAST_ANYTHING_DISABLE=1` → fall back to Python | No flags — LLM always required for semantic extraction |
-| **Install** | `uv tool install graphify-fast` (or `graphify-fast` wheel) | `pip install graphify-fast` (universal wheel) |
-| **Console script** | `graphify-fast` command | `graphify` command |
+| **Native acceleration** | Optional Rust extension (`native/lib/graphify_native*.so`); active when built, pure‑Python fallback otherwise | Pure Python; no Rust acceleration |
+| **Feature flags** | `GRAPHIFY_NATIVE=0` / `FAST_ANYTHING_DISABLE=1` force the Python fallback | No flags |
+| **Install** | `uv tool install graphify-fast` (PyPI, universal pure‑Python wheel) | `pip install graphifyy` (universal wheel) |
+| **Console script** | `graphify` and `graphify-fast` (same CLI) | `graphify` |
 | **CI / gates** | Nightly native speed‑up gate + semantic‑cache payoff gate | Standard CI only |
 | **Graph output** | Identical to upstream (native ON/OFF produce same graph) | N/A |
 
 ## Install
 
 ```bash
-# Recommended: isolated install with Rust acceleration
+# From PyPI: pure-Python wheel, no Rust toolchain needed.
+# Installs both `graphify` and `graphify-fast` console scripts.
 uv tool install graphify-fast
 
-# Alternative: no Rust toolchain needed
-uv tool install graphify-fast   # installs graphify (upstream)
-# Then: uv tool install ./graphify-fast_fast-0.9.129-py3-none-any.whl  # adds graphify-fast
+# With native Rust acceleration: build the extension in a source checkout,
+# then install that checkout so `native/lib` sits next to the package.
+git clone https://github.com/ijit32/graphify-fast
+cd graphify-fast
+tools/build_native.sh
+uv tool install --editable .
 
-# After install, in your AI assistant:
-/graphify-fast .
-# Or from command line:
+# In your AI assistant (the skill is triggered as /graphify):
+/graphify .
+
+# Or from the command line:
 graphify-fast .
 ```
 
@@ -71,4 +76,4 @@ The native port produces **identical graphs** to the pure‑Python fallback:
 
 ---
 
-*This fork does not include Graphify Cloud / always‑on features, the full 20+ assistant platform skill matrix, or the broader input‑type support of the upstream project. It provides a performance‑optimized install path for users who want Rust acceleration without modifying their existing `graphify` setup.*
+*This fork does not include Graphify Cloud / always‑on features, the full 20+ assistant platform skill matrix, or the broader input‑type support of the upstream project. It provides a performance‑optimized extraction path for users who want Rust acceleration without changing their workflow.*
