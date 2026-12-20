@@ -8,7 +8,7 @@ function Find-GraphifyPython([switch]$ForInstall) {
     if (Get-Command uv -ErrorAction SilentlyContinue) {
         $uvDir = (uv tool dir 2>$null).Trim()
         if ($uvDir) {
-            $py = Join-Path $uvDir "graphifyy\Scripts\python.exe"
+            $py = Join-Path $uvDir "graphify-fast\Scripts\python.exe"
             if (Test-Path $py) {
                 & $py -c "import graphify" 2>$null
                 if ($LASTEXITCODE -eq 0) { return $py }
@@ -19,7 +19,7 @@ function Find-GraphifyPython([switch]$ForInstall) {
     if (Get-Command pipx -ErrorAction SilentlyContinue) {
         $venvs = (pipx environment --value PIPX_LOCAL_VENVS 2>$null).Trim()
         if ($venvs) {
-            $py = Join-Path $venvs "graphifyy\Scripts\python.exe"
+            $py = Join-Path $venvs "graphify-fast\Scripts\python.exe"
             if (Test-Path $py) {
                 & $py -c "import graphify" 2>$null
                 if ($LASTEXITCODE -eq 0) { return $py }
@@ -58,11 +58,11 @@ $GRAPHIFY_PYTHON = Find-GraphifyPython
 # Not found — install then re-detect
 if (-not $GRAPHIFY_PYTHON) {
     if (Get-Command uv -ErrorAction SilentlyContinue) {
-        uv tool install --upgrade graphifyy -q 2>&1 | Select-Object -Last 3
+        uv tool install --upgrade graphify-fast -q 2>&1 | Select-Object -Last 3
     } else {
         $installPython = Find-GraphifyPython -ForInstall
         if (-not $installPython) { throw "Graphify needs Python 3.11.5 through 3.14." }
-        & $installPython -m pip install graphifyy -q 2>&1 | Select-Object -Last 3
+        & $installPython -m pip install graphify-fast -q 2>&1 | Select-Object -Last 3
     }
     $GRAPHIFY_PYTHON = Find-GraphifyPython
     if (-not $GRAPHIFY_PYTHON) { throw "Could not find an interpreter with graphify installed." }

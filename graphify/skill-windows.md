@@ -79,7 +79,7 @@ function Find-GraphifyPython([switch]$ForInstall) {
     if (Get-Command uv -ErrorAction SilentlyContinue) {
         $uvDir = (uv tool dir 2>$null).Trim()
         if ($uvDir) {
-            $py = Join-Path $uvDir "graphifyy\Scripts\python.exe"
+            $py = Join-Path $uvDir "graphify-fast\Scripts\python.exe"
             if (Test-Path $py) {
                 & $py -c "import graphify" 2>$null
                 if ($LASTEXITCODE -eq 0) { return $py }
@@ -90,7 +90,7 @@ function Find-GraphifyPython([switch]$ForInstall) {
     if (Get-Command pipx -ErrorAction SilentlyContinue) {
         $venvs = (pipx environment --value PIPX_LOCAL_VENVS 2>$null).Trim()
         if ($venvs) {
-            $py = Join-Path $venvs "graphifyy\Scripts\python.exe"
+            $py = Join-Path $venvs "graphify-fast\Scripts\python.exe"
             if (Test-Path $py) {
                 & $py -c "import graphify" 2>$null
                 if ($LASTEXITCODE -eq 0) { return $py }
@@ -129,11 +129,11 @@ $GRAPHIFY_PYTHON = Find-GraphifyPython
 # Not found — install then re-detect
 if (-not $GRAPHIFY_PYTHON) {
     if (Get-Command uv -ErrorAction SilentlyContinue) {
-        uv tool install --upgrade graphifyy -q 2>&1 | Select-Object -Last 3
+        uv tool install --upgrade graphify-fast -q 2>&1 | Select-Object -Last 3
     } else {
         $installPython = Find-GraphifyPython -ForInstall
         if (-not $installPython) { throw "Graphify needs Python 3.11.5 through 3.14." }
-        & $installPython -m pip install graphifyy -q 2>&1 | Select-Object -Last 3
+        & $installPython -m pip install graphify-fast -q 2>&1 | Select-Object -Last 3
     }
     $GRAPHIFY_PYTHON = Find-GraphifyPython
     if (-not $GRAPHIFY_PYTHON) { throw "Could not find an interpreter with graphify installed." }
@@ -217,7 +217,7 @@ This step has two parts: **structural extraction** (deterministic, free) and **s
 > **graphify needs no API key. Never ask the user for one, and never block on one.** Code is extracted structurally (AST) with no LLM and no key at all — a code-only corpus (the common `/graphify .` on a repo) skips semantic extraction entirely, so it needs nothing here: go straight to Part A and skip Part B. Semantic extraction (only for docs, papers, and images) uses Gemini **only if** `GEMINI_API_KEY`/`GOOGLE_API_KEY` is already set; otherwise the host agent itself is the LLM. graphify does **not** read `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or any other provider key. If you catch yourself about to prompt for, wait on, or stop because of a missing API key, that is a misread of this skill — proceed without one.
 
 **Before semantic extraction:** check whether `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set. If neither is set, print this one-liner to the user:
-> Tip: set `GEMINI_API_KEY` or `GOOGLE_API_KEY` to use Gemini for semantic extraction (`pip install 'graphifyy[gemini]'`).
+> Tip: set `GEMINI_API_KEY` or `GOOGLE_API_KEY` to use Gemini for semantic extraction (`pip install 'graphify-fast[gemini]'`).
 
 Print it once, then continue — do not wait for the user to supply a key. If `GEMINI_API_KEY` or `GOOGLE_API_KEY` IS set, use `graphify.llm.extract_corpus_parallel(files, backend="gemini")` for semantic extraction instead of dispatching subagents. The default Gemini model is `gemini-3-flash-preview`; set `GRAPHIFY_GEMINI_MODEL` or pass `--model` in headless CLI flows to override it.
 
@@ -881,7 +881,7 @@ It connects over MCP, so the user keeps working in this same agent.
 
 If vertical scrolling breaks in PowerShell after running graphify, this is caused by ANSI escape sequences from the `graspologic` library. Graphify v0.3.10+ suppresses this output, but if you still see the issue:
 
-1. **Upgrade graphify**: `pip install --upgrade graphifyy`
+1. **Upgrade graphify**: `pip install --upgrade graphify-fast`
 2. **Use Windows Terminal** instead of the legacy PowerShell console — Windows Terminal handles ANSI codes correctly
 3. **Reset your terminal**: close and reopen PowerShell
 4. **Skip Leiden**: uninstall its backend (`pip uninstall graspologic` on Python < 3.13, `pip uninstall graspologic-native` on Python 3.13+) and graphify will fall back to NetworkX's built-in Louvain algorithm, which produces no ANSI output

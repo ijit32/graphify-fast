@@ -1201,6 +1201,28 @@ def _is_uv_from_interpreter_fix_line(line: str) -> bool:
     return "uv tool run" in line and "graphifyy python" in line
 
 
+def _is_dist_rename_line(line: str) -> bool:
+    """Whether a line differs only by the fork's PyPI dist rename.
+
+    This fork publishes as ``graphify-fast`` (the command name stays
+    ``graphify``), so install/probe/venv-path lines that named ``graphifyy``
+    now say ``graphify-fast``. Sanctions both the removed upstream form and
+    its renamed counterpart, but only on install-context lines so unrelated
+    drift on those same lines still fails the round-trip.
+    """
+    if "graphifyy" not in line and "graphify-fast" not in line:
+        return False
+    anchors = (
+        "pip install",
+        "uv tool install",
+        "uv tool run",
+        "uv tool upgrade",
+        "Scripts",
+        "python -c",
+    )
+    return any(anchor in line for anchor in anchors)
+
+
 def _is_semantic_cache_scope_fix_line(line: str) -> bool:
     """Whether a line scopes semantic cache writes to dispatched files (#1757).
 
@@ -1560,6 +1582,7 @@ _SANCTIONED_MONOLITH_DIFFS = (
     _is_shebang_allowlist_fix_line,
     _is_obsidian_usage_comment_line,
     _is_uv_from_interpreter_fix_line,
+    _is_dist_rename_line,
     _is_semantic_cache_scope_fix_line,
     _is_community_label_export_fix_line,
     _is_step1_root_marker_fix_line,
